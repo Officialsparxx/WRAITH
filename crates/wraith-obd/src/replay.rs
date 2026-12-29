@@ -395,7 +395,7 @@ impl IdDemo {
             (Self::VpwId | Self::VpwTruncated, "0903") => Ok(frame(&[0x49, 3, 4])),
             (Self::VpwId | Self::VpwTruncated, "0904") => {
                 let mut reply = Vec::new();
-                for (index, chunk) in b"WRAITH-DEMO-0001".chunks_exact(4).enumerate() {
+                for (index, chunk) in b"WRAITH-DEMO-0001".as_chunks::<4>().0.iter().enumerate() {
                     if self == Self::VpwTruncated && index == 3 {
                         break;
                     }

@@ -409,17 +409,15 @@ fn decode_hex(text: &str) -> Result<Vec<u8>, ApiError> {
             "Use unseparated hexadecimal byte pairs for each file (4 MiB maximum)",
         )
     };
-    if text.len() > firmware::MAX_FIRMWARE_BYTES * 2
-        || !text.len().is_multiple_of(2)
-        || !text.is_ascii()
-    {
+    let (pairs, remainder) = text.as_bytes().as_chunks::<2>();
+    if text.len() > firmware::MAX_FIRMWARE_BYTES * 2 || !remainder.is_empty() || !text.is_ascii() {
         return Err(invalid());
     }
-    text.as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let high = (pair[0] as char).to_digit(16).ok_or_else(invalid)?;
-            let low = (pair[1] as char).to_digit(16).ok_or_else(invalid)?;
+    pairs
+        .iter()
+        .map(|&[high, low]| {
+            let high = char::from(high).to_digit(16).ok_or_else(invalid)?;
+            let low = char::from(low).to_digit(16).ok_or_else(invalid)?;
             Ok(((high << 4) | low) as u8)
         })
         .collect()

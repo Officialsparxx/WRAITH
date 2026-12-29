@@ -126,9 +126,10 @@ mod tests {
         assert!(review(&log("vpw", &[12, 5])).unwrap().coverage.is_none());
         let log = log("vpw-missing", &[11, 5, 12, 6, 17]);
         let stats = review(&log).unwrap().coverage.unwrap();
-        let accepted: Vec<_> = log
-            .observations
-            .chunks_exact(5)
+        let (cycles, remainder) = log.observations.as_chunks::<5>();
+        assert!(remainder.is_empty());
+        let accepted: Vec<_> = cycles
+            .iter()
             .filter(|row| row[0].value.is_some() && row[2].value.is_some())
             .collect();
         assert_eq!(stats.pairs as usize, accepted.len());

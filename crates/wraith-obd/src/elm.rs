@@ -1442,7 +1442,7 @@ mod tests {
         ));
         script.push(exchange("0903", format!("{}\r>", message(&[0x49, 3, 4]))));
         let mut fragments = String::new();
-        for (i, chars) in b"SYNTHETIC-TEST01".chunks_exact(4).enumerate() {
+        for (i, chars) in b"SYNTHETIC-TEST01".as_chunks::<4>().0.iter().enumerate() {
             let mut payload = vec![0x49, 4, i as u8 + 1];
             payload.extend_from_slice(chars);
             fragments.push_str(&message(&payload));

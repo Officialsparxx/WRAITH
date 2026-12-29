@@ -144,13 +144,14 @@ fn validate_fragment(query: Query, payload: &[u8], index: usize) -> Result<(), O
 }
 
 fn parse_ids(payloads: &[Vec<u8>], expected: u8) -> Result<Vec<String>, ObdError> {
-    if payloads.len() != usize::from(expected) {
+    let (groups, remainder) = payloads.as_chunks::<4>();
+    if payloads.len() != usize::from(expected) || !remainder.is_empty() {
         return Err(malformed(
             "The advertised and received calibration message counts differ",
         ));
     }
     let mut ids = Vec::new();
-    for chunk in payloads.chunks_exact(4) {
+    for chunk in groups {
         let bytes: Vec<u8> = chunk.iter().flat_map(|p| p[3..].iter().copied()).collect();
         let len = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         if bytes[len..].iter().any(|&b| b != 0)
@@ -319,9 +320,12 @@ mod tests {
         frame(0x10, &[0x49, 3, n])
     }
     fn fragments(id: &[u8]) -> Vec<String> {
-        id.chunks_exact(4)
+        let (chunks, remainder) = id.as_chunks::<4>();
+        assert!(remainder.is_empty());
+        chunks
+            .iter()
             .enumerate()
-            .map(|(i, c)| frame(0x10, &[0x49, 4, i as u8 + 1, c[0], c[1], c[2], c[3]]))
+            .map(|(i, &[a, b, c, d])| frame(0x10, &[0x49, 4, i as u8 + 1, a, b, c, d]))
             .collect()
     }
     #[test]

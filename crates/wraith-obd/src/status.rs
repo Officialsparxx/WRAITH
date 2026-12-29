@@ -142,8 +142,8 @@ impl Codes {
             return Err(malformed("Too many VPW code frames"));
         }
         self.payloads.push(payload.to_vec());
-        for pair in payload[1..].chunks_exact(2) {
-            let raw = u16::from_be_bytes([pair[0], pair[1]]);
+        for &pair in payload[1..].as_chunks::<2>().0 {
+            let raw = u16::from_be_bytes(pair);
             if raw == 0 {
                 self.padded = true;
             } else if self.padded || !self.seen.insert(raw) || self.reported.len() >= 127 {
