@@ -1,0 +1,21 @@
+[package]
+name = "wraith-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "WRAITH desktop tuning workbench"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde.workspace = true
+serde_json.workspace = true
+wraith-core = { path = "../crates/wraith-core" }
+wraith-adapters = { path = "../crates/wraith-adapters" }
+wraith-obd = { path = "../crates/wraith-obd" }

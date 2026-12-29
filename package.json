@@ -1,0 +1,50 @@
+{
+  "name": "wraith",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "build": "tsc -b && vite build",
+    "build:windows": "npm run build && python scripts/build-windows.py",
+    "package:windows": "npm run build:windows && python scripts/package-windows.py",
+    "preview": "vite preview --host 127.0.0.1 --port 1420 --strictPort",
+    "test": "vitest run --dir src",
+    "test:e2e": "npm run build && playwright test",
+    "test:package": "python scripts/check-package.py",
+    "test:desktop": "node scripts/check-desktop.mjs",
+    "test:contracts": "node --experimental-strip-types scripts/check-contracts.mjs",
+    "test:schema": "python scripts/check-schema.py",
+    "test:mcp": "node scripts/check-mcp.mjs",
+    "fixtures:sync": "node scripts/sync-diagnostics.mjs",
+    "fixtures:check": "node scripts/sync-diagnostics.mjs --check",
+    "format": "prettier --write src tests/e2e scripts/*.mjs playwright.config.ts vite.config.ts",
+    "format:check": "prettier --check src tests/e2e scripts/*.mjs playwright.config.ts vite.config.ts",
+    "plans:sync": "node scripts/sync-plans.mjs",
+    "plans:check": "node scripts/sync-plans.mjs --check",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@fontsource/dm-sans": "^5.3.0",
+    "@fontsource/exo-2": "^5.3.0",
+    "@tauri-apps/api": "^2.0.0",
+    "lucide-react": "^1.70.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@tauri-apps/cli": "^2.0.0",
+    "@types/node": "24.19.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "prettier": "^3.9.10",
+    "typescript": "^5.9.0",
+    "vite": "^8.3.7",
+    "vitest": "^4.1.12"
+  }
+}

@@ -1,0 +1,9 @@
+node_modules/
+target/
+dist/
+src-tauri/gen/
+LICENSE
+Cargo.lock
+package-lock.json
+src/diagnostics/*.json
+src/session-plans.json

@@ -1,0 +1,100 @@
+{
+  "dyno": {
+    "limitations": [
+      "This plan does not start measurements. The experimental OBD logger requires explicit adapter configuration and hardware validation. Dyno control and ECU programming are unavailable.",
+      "OBD-II does not guarantee these channels, sufficient sample rates, calibration access or compatible hardware.",
+      "No vehicle-specific calibration changes, safe operating limits or power estimates are inferred.",
+      "Missing or unsupported knock data is unknown, never evidence of zero knock.",
+      "Closed-course acceleration samples a limited part of the RPM and load range. Measuring wheel power requires additional equipment.",
+      "The initial research target is a stock supercharged 1997 Riviera. Its installed PCM, software and CmeRto cable still need verification."
+    ],
+    "mode": "dyno",
+    "provenance": "planning-template",
+    "requiredChannels": [
+      "Engine speed",
+      "Engine load / manifold pressure",
+      "Calibrated wideband lambda",
+      "Knock indication / retard, if supported",
+      "Coolant temperature",
+      "Intake-air temperature",
+      "Supply voltage"
+    ],
+    "schemaVersion": 1,
+    "status": "not-executed",
+    "steps": [
+      {
+        "description": "Record the exact engine, PCM hardware and operating-system IDs, modifications, adapter model and supported protocols. Verify maintenance condition and compatibility evidence before planning changes.",
+        "title": "Identify the vehicle and equipment"
+      },
+      {
+        "description": "Confirm sensor calibration, channel units, timestamps, logger support and wideband placement with a qualified operator. Establish vehicle-specific operating limits and abort conditions from reliable technical information; this template supplies no universal thresholds.",
+        "title": "Verify measurements and stop conditions"
+      },
+      {
+        "description": "Have the dyno operator identify inertia versus load-bearing operation, restraint, cooling and load-control capability. Plan steady-state measurements only when the equipment and operator support them. Wheel power must come from the dyno's actual measurements.",
+        "title": "Confirm the dynamometer's capabilities"
+      },
+      {
+        "description": "After verifying the sensors and logger on this setup, capture an unchanged baseline and record environmental conditions. Preserve the raw measurements and calibration identity. Synthetic samples cannot stand in for this evidence.",
+        "title": "Record an unchanged baseline"
+      },
+      {
+        "description": "Review measurement quality, abnormal behavior and the applicability of the ECU definitions before proposing changes. An assistant can organize evidence and explain uncertainty. A demonstration map cannot establish calibration safety.",
+        "title": "Review the evidence with an experienced tuner"
+      },
+      {
+        "description": "A future verified programming workflow must preserve a known-good backup and recovery path, track each approved change, and compare repeatable measurements. Stop if conditions exceed the operator's established limits. This build cannot execute that workflow.",
+        "title": "Validate any approved change under controlled conditions"
+      }
+    ]
+  },
+  "closed-course": {
+    "limitations": [
+      "This plan does not start measurements. The experimental OBD logger requires explicit adapter configuration and hardware validation. Dyno control and ECU programming are unavailable.",
+      "OBD-II does not guarantee these channels, sufficient sample rates, calibration access or compatible hardware.",
+      "No vehicle-specific calibration changes, safe operating limits or power estimates are inferred.",
+      "Missing or unsupported knock data is unknown, never evidence of zero knock.",
+      "Closed-course acceleration samples a limited part of the RPM and load range. Measuring wheel power requires additional equipment.",
+      "The initial research target is a stock supercharged 1997 Riviera. Its installed PCM, software and CmeRto cable still need verification."
+    ],
+    "mode": "closed-course",
+    "provenance": "planning-template",
+    "requiredChannels": [
+      "Engine speed",
+      "Engine load / manifold pressure",
+      "Calibrated wideband lambda",
+      "Knock indication / retard, if supported",
+      "Coolant temperature",
+      "Intake-air temperature",
+      "Supply voltage"
+    ],
+    "schemaVersion": 1,
+    "status": "not-executed",
+    "steps": [
+      {
+        "description": "Record the exact engine, PCM hardware and operating-system IDs, modifications, adapter model and supported protocols. Verify maintenance condition and compatibility evidence before planning changes.",
+        "title": "Identify the vehicle and equipment"
+      },
+      {
+        "description": "Confirm sensor calibration, channel units, timestamps, logger support and wideband placement with a qualified operator. Establish vehicle-specific operating limits and abort conditions from reliable technical information; this template supplies no universal thresholds.",
+        "title": "Verify measurements and stop conditions"
+      },
+      {
+        "description": "Use an authorized closed course with a qualified operator, a separate data observer when appropriate, and a clear abort procedure. Plan repeatable conditions without asking the driver to operate software while moving.",
+        "title": "Prepare the controlled test venue"
+      },
+      {
+        "description": "After verifying the sensors and logger on this setup, capture an unchanged baseline and record environmental conditions. Preserve the raw measurements and calibration identity. Synthetic samples cannot stand in for this evidence.",
+        "title": "Record an unchanged baseline"
+      },
+      {
+        "description": "Review measurement quality, abnormal behavior and the applicability of the ECU definitions before proposing changes. An assistant can organize evidence and explain uncertainty. A demonstration map cannot establish calibration safety.",
+        "title": "Review the evidence with an experienced tuner"
+      },
+      {
+        "description": "A future verified programming workflow must preserve a known-good backup and recovery path, track each approved change, and compare repeatable measurements. Stop if conditions exceed the operator's established limits. This build cannot execute that workflow.",
+        "title": "Validate any approved change under controlled conditions"
+      }
+    ]
+  }
+}

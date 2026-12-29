@@ -1,0 +1,97 @@
+name: Verify
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: python -m pip install jsonschema==4.26.0
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run test:e2e
+      - run: cargo fmt --all -- --check
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: npm run package:windows
+      - name: Select the new portable build
+        shell: pwsh
+        run: |
+          $builds = @(Get-ChildItem -Directory -LiteralPath artifacts -Filter 'WRAITH-*-windows-x64')
+          if ($builds.Count -ne 1) { throw "Expected one portable build" }
+          "WRAITH_BIN_DIR=$($builds[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - run: npm run test:package
+      - run: npm run test:contracts
+      - run: npm run test:schema
+      - run: npm run test:mcp
+      - run: npm run fixtures:check
+      - run: npm run plans:check
+      - name: Ensure the hosted runner has the WebView2 Runtime
+        shell: pwsh
+        run: |
+          $client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $versions = foreach ($base in 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\Software') {
+            Get-ItemPropertyValue -LiteralPath (Join-Path $base $client) -Name pv -ErrorAction SilentlyContinue
+          }
+          if (-not ($versions | Where-Object { $_ -and $_ -ne '0.0.0.0' })) {
+            $exe = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2Setup.exe'
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $exe
+            $sig = Get-AuthenticodeSignature -LiteralPath $exe
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+              throw 'The WebView2 installer did not pass signature verification'
+            }
+            $result = Start-Process -FilePath $exe -ArgumentList '/silent', '/install' -WindowStyle Hidden -Wait -PassThru
+            if ($result.ExitCode -ne 0) { throw "WebView2 setup exited with $($result.ExitCode)" }
+          }
+      - run: npm run test:desktop
+
+  linux-cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: python -m pip install jsonschema==4.26.0
+      - run: npm ci
+      - run: cargo test --locked --exclude wraith-desktop --workspace
+      - run: cargo clippy --locked --workspace --exclude wraith-desktop --all-targets -- -D warnings
+      - run: cargo build --locked -p wraith-cli
+      - run: npm run test:contracts
+      - run: npm run test:schema
+      - run: npm run test:mcp
+      - run: npm run fixtures:check
+      - run: npm run plans:check
