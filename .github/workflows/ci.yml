@@ -82,6 +82,9 @@ jobs:
           $screenshots = New-Item -ItemType Directory -Path 'artifacts\desktop' -Force
           icacls.exe $env:GITHUB_WORKSPACE /grant "$($user):(OI)(CI)RX"
           if ($LASTEXITCODE -ne 0) { throw 'Cannot grant read access to the runner user' }
+          # The package moves out of a private Python temp directory with its own ACLs.
+          icacls.exe $env:WRAITH_BIN_DIR /grant "$($user):RX" /T /Q
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot grant read and execute access to the package' }
           icacls.exe $screenshots.FullName /grant "$($user):(OI)(CI)M"
           if ($LASTEXITCODE -ne 0) { throw 'Cannot grant access to the screenshot directory' }
           & (Join-Path $tools 'x64\gsudo.exe') --direct --integrity Medium npm run test:desktop
