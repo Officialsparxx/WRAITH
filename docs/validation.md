@@ -49,7 +49,9 @@ npm run plans:check
 
 ## Test the portable folder
 
-On Windows x64 with the MSVC toolchain and [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), build and test the local release. Select the exact directory printed by the packager. It adds a numeric suffix if a previous release exists.
+On Windows x64 with the MSVC toolchain and [WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), build and test the local release. Use a regular PowerShell window. [WebView2 ignores the test's debugging settings in elevated processes](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security#for-an-elevated-host-app-use-appropriate-override-flags). The GitHub-hosted runner uses a checksum-pinned copy of [gsudo](https://github.com/gerardog/gsudo/releases/tag/v2.6.1) to run just the desktop test at standard user privileges.
+
+Select the exact directory printed by the packager. It adds a numeric suffix if a previous release exists.
 
 ```powershell
 npm run package:windows

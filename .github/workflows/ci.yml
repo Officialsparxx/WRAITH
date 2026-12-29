@@ -64,7 +64,28 @@ jobs:
             $result = Start-Process -FilePath $exe -ArgumentList '/silent', '/install' -WindowStyle Hidden -Wait -PassThru
             if ($result.ExitCode -ne 0) { throw "WebView2 setup exited with $($result.ExitCode)" }
           }
-      - run: npm run test:desktop
+      - name: Test the packaged desktop as a standard user
+        shell: pwsh
+        run: |
+          # WebView2 ignores the test's debugging arguments in an elevated process.
+          # https://github.com/MicrosoftEdge/WebView2Feedback/issues/5645
+          $archive = Join-Path $env:RUNNER_TEMP 'gsudo.portable.zip'
+          $tools = Join-Path $env:RUNNER_TEMP 'gsudo'
+          Invoke-WebRequest -Uri 'https://github.com/gerardog/gsudo/releases/download/v2.6.1/gsudo.portable.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '21130bf178d7b9891207f00bff56f05b6b363ce9cec7b2d084e45fb12ee51f44') {
+            throw 'Unexpected gsudo archive checksum'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $tools
+
+          # The runner normally relies on its Administrators group for workspace access.
+          $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+          $screenshots = New-Item -ItemType Directory -Path 'artifacts\desktop' -Force
+          icacls.exe $env:GITHUB_WORKSPACE /grant "$($user):(OI)(CI)RX"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot grant read access to the runner user' }
+          icacls.exe $screenshots.FullName /grant "$($user):(OI)(CI)M"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot grant access to the screenshot directory' }
+          & (Join-Path $tools 'x64\gsudo.exe') --direct --integrity Medium npm run test:desktop
+          exit $LASTEXITCODE
 
   linux-cli:
     runs-on: ubuntu-latest
