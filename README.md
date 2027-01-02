@@ -2,7 +2,9 @@
 
 WRAITH is an open-source workbench for exploring engine calibration maps and reviewing vehicle diagnostics. Edit a synthetic map in a grid, inspect its 3D surface, or replay a diagnostic session without connecting a car.
 
-**Early development · No physical hardware verified.** The initial research target is a stock 1997 Buick Riviera with the supercharged 3.8 L engine. Live diagnostics are experimental and read-only. WRAITH cannot read or write ECU firmware, clear codes or restore a controller.
+**January 2, 2027 · First Riviera reads verified.** In two supervised, parked sessions, WRAITH-Link Rev C recorded a separate J1850 VPW response to one Mode 01 discovery request, then a positive reply for each of the 17 advertised channels. WRAITH verified the files offline. The engine was off. This establishes a working request and response path for those operations on the 1997 supercharged 3.8 L Buick Riviera. Independent ELM testing, loaded connector measurements, controller identification and programming remain separate work.
+
+Start with the [next-visit guide](docs/next-visit.md). The portable package includes **WRAITH-Diagnostics.html** for private, offline review of Rev C logs, ELM exchanges and VPW messages. **One request · 01 00** can compare a saved result to its digital SEND and LISTEN traces. Open **Mode 01 snapshot** for one ordered set of readings or **Mode 03 · stored codes** for a separate code frame. See [the file readers](docs/link-readers.md) and [evidence and limits](docs/diagnostic-evidence.md). Run `npm run build:field` to create the same file in `artifacts/` from source.
 
 ![WRAITH showing a synthetic volumetric efficiency table and its 3D surface](docs/editor.png)
 
@@ -28,11 +30,14 @@ The browser has no serial access. Use the [desktop app](#desktop-and-cli-develop
 
 ## Vehicle scope
 
-The desktop and CLI open only an explicitly selected, enumerated serial port for an ELM327-compatible interface. Read-only diagnostics transmit queries. This preview includes Mode 01 discovery and 12 scalar decoders on SAE J1850 VPW and supported single-frame ISO 15765-4 CAN. A separate status check reads the lamp command, monitor readiness and confirmed-code count. VPW also supports a limited confirmed-code query and optional Mode 09 calibration ID check.
+The Link controller owns its own port. WRAITH can open its saved evidence without any serial connection. The Windows and HTML viewers never initiate a Link request. Changing records, trying an example or opening a file cannot authorize transmission. Live diagnostic operations remain experimental and read-only. WRAITH cannot change a controller setting, clear a fault, command an actuator or acquire, write or restore ECU firmware.
+
+The desktop and CLI open only an explicitly selected serial port. The dedicated WRAITH-Link RX monitor receives without requesting data. A separate ELM-compatible interface can transmit read requests. Mode 01 supports 75 numeric fields on SAE J1850 VPW and supported single-frame ISO 15765-4 CAN, with up to 12 channels per log. VPW adds a single-request first check, 18 other data fields, frame 00 freeze data and pending codes. Readiness, confirmed emissions codes and optional calibration ID checks remain separate. Review [evidence and limits](docs/diagnostic-evidence.md) before interpreting data.
 
 [HP Tuners lists the 1997–1999 Riviera 3.8](https://www.hptuners.com/vehicles/gm-tuning/). The diagnostic connector can carry controller-specific programming. An inexpensive cable with a working diagnostics session still needs independent evidence for each programming operation.
 
 - [First stationary session and cable checks](docs/first-session.md)
+- [Windows USB troubleshooting and adapter checks](docs/first-session.md#diagnose-a-windows-usb-connection)
 - [Compatibility and protocol limits](docs/compatibility.md) and [diagnostic guide](docs/obd.md)
 - [Riviera image acquisition research](docs/riviera-backup-research.md), [offline backup integrity](docs/backup.md) and [table definitions](docs/table-definitions.md)
 - [ESP32 companion research](docs/esp32-adapter-research.md) and [dyno versus closed-course planning](docs/test-sessions.md)
@@ -59,6 +64,8 @@ npm run package:windows
 ```
 
 This creates an unsigned portable folder, a verified ZIP and a SHA-256 checksum under `artifacts/`. A numbered suffix preserves previous builds. The package includes source, notices and a generated `examples/` folder. Run `wraith-desktop.exe` with `wraith.exe` alongside it. Follow the [portable quick start](docs/start-here.md) to review `examples/discovery.json` and other practice files.
+
+The default Windows build uses MSVC. For an x64 Windows GNU host toolchain, set `WRAITH_GNU_BUILD=1` before the same build and packaging steps. The local GNU variant used the Windows GNU Rust toolchain with [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) clang as the target linker and C compiler, clang++ for C++ and `RUSTFLAGS=-C link-self-contained=yes`. Use one target per build folder. The package records the toolchain in `BUILD-TARGET.txt` and includes a hash-checked x64 WebView2 loader DLL for the GNU build.
 
 ## Command interface
 

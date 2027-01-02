@@ -80,6 +80,7 @@ struct VirtualElm {
     clock: VirtualClock,
     scenario: Scenario,
     pending: VecDeque<u8>,
+    reply_delay: Duration,
     reads: usize,
     counts: [usize; 256],
     status_demo: Option<StatusDemo>,
@@ -204,6 +205,9 @@ impl VirtualElm {
 
 impl Transport for VirtualElm {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        // Simulate adapter processing after the command has drained.
+        // A fragmented reply incurs this delay only once.
+        self.clock.advance(std::mem::take(&mut self.reply_delay));
         let n = bytes.len().min(self.pending.len()).min(7);
         for byte in bytes.iter_mut().take(n) {
             *byte = self.pending.pop_front().expect("count bounded by pending");
@@ -223,12 +227,11 @@ impl Transport for VirtualElm {
             return Ok(bytes.len());
         }
         let reply = self.reply(command)?;
-        self.clock
-            .advance(Duration::from_millis(if command.starts_with("01") {
-                28 + (self.reads % 7) as u64
-            } else {
-                4
-            }));
+        self.reply_delay = Duration::from_millis(if command.starts_with("01") {
+            28 + (self.reads % 7) as u64
+        } else {
+            4
+        });
         self.pending
             .extend(reply.bytes().chain(b"\r>".iter().copied()));
         Ok(bytes.len())
@@ -238,6 +241,7 @@ impl Transport for VirtualElm {
     }
     fn clear_input(&mut self) -> io::Result<()> {
         self.pending.clear();
+        self.reply_delay = Duration::ZERO;
         Ok(())
     }
     fn elapsed(&self) -> Duration {
@@ -302,6 +306,7 @@ impl ReplayRequest {
             scenario: self.scenario,
             clock: clock.clone(),
             pending: VecDeque::new(),
+            reply_delay: Duration::ZERO,
             reads: 0,
             counts: [0; 256],
             status_demo,

@@ -2,6 +2,10 @@
 
 Extract the entire ZIP to a folder, then open **wraith-desktop.exe**. The app uses the Microsoft Edge WebView2 Runtime. The separate **wraith.exe** is the command-line program and MCP server. These local builds are unsigned. No installer, model account or cable is needed for practice.
 
+For the Riviera, open **NEXT-VISIT.md** and **WRAITH-Diagnostics.html** in this folder. Choose **Run offline checks** and expect 8 of 8. The HTML file works without an adapter or internet. Keep any supplied WebView2Loader.dll beside the desktop executable. The live controls are in the desktop under **Vehicle**. A saved Link PROBE or FIXTURE result opens in **One request · 01 00**. Open **Review visit files** to inventory recordings. See `docs/diagnostic-evidence.md` for the dedicated file-only launch option and supported formats.
+
+For a saved **Link snapshot**, choose **Mode 01 snapshot → Open snapshot** and select one closed `.snapshot.tsv`. Try `examples/synthetic-short.snapshot.tsv` to see how 14 absent replies stay blank. A separate `.codes.tsv` belongs in **Mode 03 · stored codes**. The portable app includes only synthetic examples. A stored-code count in the snapshot cannot identify the code. See `docs/link-readers.md` in the package.
+
 ## Your first five minutes
 
 1. In **Vehicle**, find **Offline rehearsal**, choose the VPW key-on scenario, then **Run rehearsal**. Open **Live data**. A stopped engine shows 0 RPM. A missing reading has a gap. Check the channel table and the RPM versus pressure coverage.
@@ -31,6 +35,8 @@ Get-Content -Raw -LiteralPath .\examples\replay.request.json | .\wraith.exe stre
 For a model client, use the settings generator under **AI & tests**. Give it the absolute path of `wraith.exe`. Start with `mcp --demo-log`. No model ships with the app. Review the privacy and permission notes in `docs/assistant.md`.
 
 ## Before connecting to a car
+
+On Windows 11 22H2 or newer, run `.\scripts\check-obd.ps1 -WatchSeconds 30` in PowerShell from the extracted folder to see USB serial startup errors while reconnecting the adapter. This opens no ports. See the [Windows USB checks](docs/first-session.md#diagnose-a-windows-usb-connection).
 
 Read `docs/first-session.md`. Real compatibility is unverified. The 1997 supercharged Riviera is the first intended target. The adapter needs functioning J1850 VPW electronics. A switch marked HS/MS-CAN cannot establish that.
 

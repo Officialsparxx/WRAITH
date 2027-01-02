@@ -14,6 +14,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test offline USB diagnostics in Windows PowerShell
+        shell: powershell
+        run: ./scripts/test-obd.ps1
+      - name: Test offline USB diagnostics in PowerShell 7
+        shell: pwsh
+        run: ./scripts/test-obd.ps1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -26,6 +32,7 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: python -B -m unittest discover -s scripts -p "test_qbd*.py"
       - run: python -m pip install jsonschema==4.26.0
       - run: npm ci
       - run: npm run format:check
@@ -109,6 +116,7 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: python -B -m unittest discover -s scripts -p "test_qbd*.py"
       - run: python -m pip install jsonschema==4.26.0
       - run: npm ci
       - run: cargo test --locked --exclude wraith-desktop --workspace

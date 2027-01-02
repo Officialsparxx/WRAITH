@@ -1,3 +1,5 @@
+import type { DetailRequest } from './vpwDetail';
+import { reviewReceiver, rxIdentity, RxReader, type RxChunk, type RxReview } from './linkRx';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../native';
 import type { CalibrationInfo, EmissionStatus, StatusDemo, IdDemo } from './types';
@@ -14,6 +16,7 @@ import type {
   Scenario,
   SessionLog,
   Summary,
+  VpwCheck,
 } from './types';
 import { appendEvent, sameDiscovery } from './session';
 
@@ -28,6 +31,54 @@ export const reviewDiscovery = (text: string) =>
 export const reviewStatus = (text: string) => native<EmissionStatus>('obd_review_status', { text });
 export const checkAdapter = (connection: Connection) =>
   native<AdapterCheck>('obd_adapter', { connection });
+export const checkVpw = (connection: Connection, expectedAdapterIdentity: string) =>
+  native<VpwCheck>('obd_vpw_check', { connection, expectedAdapterIdentity });
+export async function monitorLink(
+  connection: Connection,
+  seconds: number,
+  update: (value: RxReview) => void,
+) {
+  let closed = false;
+  const reader = new RxReader();
+  let invalid = false;
+  const events = new Channel<RxChunk>((chunk) => {
+    if (closed || invalid) return;
+    try {
+      reader.push(chunk);
+      update(reader.snapshot());
+    } catch {
+      invalid = true;
+      void cancel().catch(() => {});
+    }
+  });
+  try {
+    // The complete result is authoritative even if an event is delayed.
+    const result = reviewReceiver(
+      await native<unknown>('obd_link_monitor', {
+        connection,
+        seconds,
+        expectedAdapterIdentity: rxIdentity,
+        events,
+      }),
+    );
+    if (result.capture?.seconds !== seconds) throw new Error('Wrong receiver capture duration.');
+    return result;
+  } finally {
+    closed = true;
+  }
+}
+export const vpwDetail = (
+  connection: Connection,
+  expectedDiscovery: Discovery,
+  request: DetailRequest,
+) => native<unknown>('obd_vpw_detail', { connection, expectedDiscovery, request });
+export const lastTrace = (id?: number) =>
+  native<unknown>('obd_last_trace', id === undefined ? {} : { id });
+export const tracePreview = () => native<unknown>('obd_trace_preview');
+export const traceHistory = {
+  list: () => native<unknown>('obd_trace_list'),
+  clear: () => native<void>('obd_trace_clear'),
+};
 export const probe = (connection: Connection, expectedAdapterIdentity: string) =>
   native<Discovery>('obd_probe', { connection, expectedAdapterIdentity });
 export const calibrationIds = (connection: Connection, expectedDiscovery: Discovery) =>

@@ -1,0 +1,116 @@
+.pid00-result,
+.pid00-source {
+  padding: 14px;
+  margin-top: 14px;
+  border: 1px solid var(--seam-2);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  user-select: text;
+}
+.pid00-result {
+  background: var(--hull-2);
+}
+.pid00-result h3 {
+  font: 600 19px/1.4 var(--font-display);
+  color: var(--warn);
+  margin: 10px 0 6px;
+}
+.pid00-result[data-result='reply'] h3,
+.pid00-meta strong {
+  color: var(--core);
+}
+.pid00-result pre,
+.pid00-hex {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--hull-1);
+  padding: 10px;
+  border-radius: 6px;
+  color: var(--text);
+  font:
+    13px/1.6 Consolas,
+    monospace;
+  margin: 8px 0;
+  max-height: 240px;
+  overflow: auto;
+}
+.pid00-result pre {
+  word-break: break-word;
+}
+.pid00-result > .fine-print {
+  margin-top: 12px;
+}
+.pid00-meta,
+.pid00-pids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 18px;
+  align-items: center;
+}
+.pid00-meta code,
+.pid00-pids code {
+  color: var(--text);
+}
+.pid00-measures,
+.pid00-map {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 6px;
+  margin: 12px 0;
+}
+.pid00-measures > div,
+.pid00-map > div {
+  padding: 7px 10px;
+  background: var(--hull-1);
+  border-radius: 6px;
+}
+.pid00-measures > div:first-child {
+  grid-column: 1/-1;
+}
+.pid00-measures dt,
+.pid00-map span {
+  font-size: 11px;
+}
+.pid00-measures dd,
+.pid00-map code {
+  font-size: 13px;
+  color: var(--text);
+  margin: 0;
+  display: block;
+}
+.pid00-map code {
+  letter-spacing: 0.1em;
+}
+.pid00-pids {
+  list-style: none;
+  padding: 0;
+}
+.pid00-pids li {
+  color: var(--text-2);
+}
+@media (max-width: 500px) {
+  .pid00-result,
+  .pid00-source {
+    padding: 10px;
+  }
+  .pid00-measures,
+  .pid00-map {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pid00-map code {
+    letter-spacing: 0;
+    font-size: 12px;
+  }
+}
+
+.pid00-meta .tag {
+  white-space: normal;
+  height: auto;
+  max-width: 100%;
+  line-height: 1.55;
+  padding-block: 3px;
+}

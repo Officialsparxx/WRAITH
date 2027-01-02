@@ -68,8 +68,11 @@ Normal errors are JSON on stdout. Stderr is reserved for failures that prevent w
 | `adapters.list` | `{}` | OS serial device metadata with `portFingerprint`, `portsOpened:false` and unverified compatibility |
 | `telemetry.simulate` | `{count?:1..600,intervalMs?:100..60000}` | Synthetic sample series and missing-channel/limitation metadata |
 | `session.plan` | `{mode:"dyno"\|"closed-course"}` | Unexecuted planning template shared with the GUI |
-| `obd.catalog` | `{}` | 12 scalar measurement definitions and 3 discovery bitmap definitions |
+| `obd.catalog` | `{}` | 75 scalar measurement definitions and 3 discovery bitmap definitions |
 | `obd.adapter` | `{connection}` | ATZ and ATI only. No vehicle queries. |
+| `obd.link_monitor` | `{connection,expectedAdapterIdentity,seconds}` | Exact Link RX identity on the scanned port, one monitor and a private receiver log. Zero vehicle queries. |
+| `obd.vpw_check` | `{connection,expectedAdapterIdentity}` | One VPW 01 00 vehicle request with no continuation or retry. Returns every verified reply and latency. |
+| `obd.vpw_detail` | `{connection,expectedDiscovery,request}` | Recheck discovery and request one current field, pending codes, a freeze index or a stored frame 00 field. |
 | `obd.probe` | `{connection,expectedAdapterIdentity?}` | Adapter identity, protocol, ECU source, responders, advertised PIDs and selected-source support payloads |
 | `obd.read` | `{connection,pids?,expectedDiscovery?}` | One sequential measurement cycle, returned as a session log |
 | `obd.log` | `{connection,config?,expectedDiscovery?}` | Bounded `{header,observations,summary}`. Also accepted by `wraith stream` |
@@ -86,9 +89,9 @@ Normal errors are JSON on stdout. Stderr is reserved for failures that prevent w
 | `backup.verify` | `{manifest,bytes}` | `matches`, size/hash comparisons, mismatched regions and fixed unverified evidence |
 | `backup.assemble` | `{context,regions,blockSize,chunks}` | `{bytes,manifest}` only after all exact-order chunks cover the declared regions |
 
-Diagnostic argument schemas, defaults, limits, exit status, and examples are in the [OBD guide](obd.md) and `wraith schema`. The discovery schema lists each command’s side effects. No port is opened during automated tests. When choosing a port, pass its `adapters.list` entry’s `portFingerprint` as `connection.expectedPortFingerprint`. The desktop requires this guard. It is optional for CLI v1. Keep the fingerprint private. If a request returns `port_changed`, identify the device again and repeat selection and discovery.
+Diagnostic argument schemas, defaults, limits, exit status, and examples are in the [OBD guide](obd.md) and `wraith schema`. The discovery schema lists each command’s side effects. No port is opened during automated tests. When choosing a port, pass its `adapters.list` entry’s `portFingerprint` as `connection.expectedPortFingerprint`. The desktop requires this guard. The CLI requires it for `obd.link_monitor`, `obd.vpw_check` and `obd.vpw_detail`. See the [receiver and VPW contracts](obd.md#receiver-and-vpw-contracts). Keep the fingerprint private. If a request returns `port_changed`, identify the device again and repeat selection and discovery.
 
-For a selected ECU, pass the exact `obd.probe` result as `expectedDiscovery` and copy its source into `connection.ecuSource`. This check is mandatory for `obd.status` and used by the desktop for each dependent operation.
+For a selected ECU, pass the exact `obd.probe` result as `expectedDiscovery` and copy its source into `connection.ecuSource`. This check is mandatory for `obd.status` and `obd.vpw_detail` and used by the desktop for each dependent operation.
 
 Backup commands are offline and do not save files. Their strict context, layout and manifest schemas are discoverable in `wraith schema`; examples and integrity limits are in the [backup guide](backup.md). Binary images are capped at 4 MiB, while the complete JSON request remains capped at 20 MiB. Very small chunks can exceed the request-size cap even for an otherwise valid image.
 

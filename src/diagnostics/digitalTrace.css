@@ -1,0 +1,168 @@
+.digital {
+  margin: 12px 0;
+  border-block: 1px solid var(--seam-2);
+  padding-block: 12px;
+  min-width: 0;
+}
+.digital h4 {
+  font: 600 16px/1.4 var(--font-display);
+  color: var(--text);
+  margin: 14px 0 4px;
+}
+.digital .fine-print {
+  margin: 3px 0 10px;
+}
+.digital-frames {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(208px, 100%), 1fr));
+  gap: 7px;
+  max-height: 310px;
+  overflow: auto;
+  padding: 3px;
+}
+.digital-frames button,
+.digital-tools button,
+.digital-scrub button {
+  min-width: 0;
+  border: 1px solid var(--seam-2);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-2);
+  background: var(--hull-1);
+}
+.digital-frames button {
+  text-align: left;
+  padding: 9px 12px;
+}
+.digital-frames button[aria-pressed='true'],
+.digital-tools button[aria-pressed='true'] {
+  border-color: var(--core);
+  color: var(--text);
+}
+.digital-frames strong {
+  color: var(--plasma-2);
+}
+.digital-frames button:first-child strong {
+  color: var(--core);
+}
+.digital button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.digital-frames button:hover,
+.digital-tools button:hover,
+.digital-scrub button:hover {
+  color: var(--text);
+}
+.digital-frames code {
+  display: block;
+  font-size: 14px;
+  margin: 2px 0;
+  color: var(--text);
+  white-space: normal;
+}
+.digital-frames small {
+  font-size: 12px;
+}
+.digital-toolbar,
+.digital-tools,
+.digital-scrub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.digital-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 12px;
+  margin: 10px 0 6px;
+}
+.digital-tools {
+  flex-wrap: wrap;
+}
+.digital-chart {
+  background: var(--hull-1);
+  border-radius: 7px;
+  border: 1px solid var(--seam-2);
+  overflow-x: auto;
+}
+.digital-chart svg {
+  cursor: crosshair;
+  display: block;
+  width: 100%;
+  font:
+    13px Consolas,
+    monospace;
+  fill: var(--text-2);
+}
+.digital-reader {
+  margin-block: 8px 6px;
+}
+.digital-scrub {
+  gap: 10px;
+  margin-block: 6px;
+}
+.digital-scrub button {
+  display: grid;
+  place-items: center;
+}
+.digital-scrub input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--core);
+  cursor: pointer;
+}
+.digital-stats {
+  margin-top: 12px;
+}
+.digital-intervals {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.digital-intervals > summary {
+  cursor: pointer;
+  color: var(--text);
+}
+.digital-intervals > div {
+  max-height: 240px;
+  overflow: auto;
+}
+.digital-intervals table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+}
+.digital-intervals th,
+.digital-intervals td {
+  padding: 5px;
+  white-space: nowrap;
+}
+.digital-intervals th {
+  position: sticky;
+  top: 0;
+  background: var(--hull-1);
+  font-weight: 500;
+}
+.digital-intervals td {
+  font-family: Consolas, monospace;
+  border-bottom: 1px solid var(--seam-2);
+}
+.digital-intervals td:first-child,
+.digital-intervals th:first-child {
+  text-align: left;
+}
+.digital-intervals td button {
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+.digital-intervals tr.current,
+.digital-intervals td button:hover {
+  color: var(--core);
+}

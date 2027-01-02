@@ -10,3 +10,17 @@ artifacts/
 *.tsbuildinfo
 __pycache__/
 *.pyc
+
+# Local diagnostic reports, temporary renders and vehicle recordings
+/output/
+/tmp/
+listen-*.txt
+*.health.tsv
+*.probe.txt
+*.probe.session.txt
+*.snapshot.tsv
+*.snapshot.session.txt
+*.codes.tsv
+*.codes.session.txt
+*.pulse.txt
+*.scope.txt

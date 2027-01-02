@@ -11,6 +11,7 @@ import {
 import { downloadFile, errorText } from '../ui/download';
 import { isDesktop, saveArtifact } from '../native';
 import CoveragePanel from './CoveragePanel';
+import SerialPreview from './SerialPreview';
 import { ImportLog, Rehearsal, Trouble } from './Controls';
 import {
   hex,
@@ -480,6 +481,7 @@ export default function DiagnosticView({
           </div>
         </header>
         <Trouble diagnostics={d} />
+        {isDesktop && <SerialPreview diagnostics={d} />}
         {d.capture && (
           <>
             {d.prior.length > 0 && (

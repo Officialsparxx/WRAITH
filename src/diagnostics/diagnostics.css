@@ -162,6 +162,11 @@ button.link-state:hover {
 }
 .diag-pids {
   display: grid;
+  max-height: 255px;
+  overflow-y: auto;
+  margin-top: 10px;
+  padding: 2px;
+  scrollbar-gutter: stable;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 8px;
 }

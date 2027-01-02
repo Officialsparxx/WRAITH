@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react';
 import { listAdapters, type Adapter } from '../native';
+import { verifyDetail, type DetailRequest, type DetailResult } from './vpwDetail';
+import type { RxReview } from './linkRx';
+import { verifyCheck } from './serialTrace';
 import * as bridge from './bridge';
 import {
   connectionProblem,
@@ -21,14 +24,29 @@ import type {
   Issue,
   LogConfig,
   Scenario,
+  VpwCheck,
 } from './types';
 
 import type { CalibrationInfo, EmissionStatus } from './types';
 type Task =
-  'scan' | 'adapter' | 'probe' | 'status' | 'calibration' | 'read' | 'log' | 'replay' | 'import';
+  | 'scan'
+  | 'adapter'
+  | 'monitor'
+  | 'detail'
+  | 'once'
+  | 'probe'
+  | 'status'
+  | 'calibration'
+  | 'read'
+  | 'log'
+  | 'replay'
+  | 'import';
 export const taskLabel: Record<Task, string> = {
   scan: 'Listing ports',
   adapter: 'Checking adapter',
+  monitor: 'Monitoring Link RX',
+  detail: 'Reading VPW data',
+  once: 'Checking VPW once',
   probe: 'Discovering ECU',
   calibration: 'Checking IDs',
   status: 'Checking emissions',
@@ -45,6 +63,12 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
   const [adapters, setAdapters] = useState<Adapter[] | null>(null);
   const [connection, setConnection] = useState<Connection>(defaultConnection);
   const [check, setCheck] = useState<AdapterCheck | null>(null);
+  const [detail, setDetail] = useState<DetailResult | null>(null);
+  const [receiver, setReceiver] = useState<RxReview | null>(null);
+  const [monitorSeconds, setMonitorSeconds] = useState(30);
+  const [showSerial, setShowSerial] = useState(false);
+  const [traceRevision, setTraceRevision] = useState(0);
+  const [vpwCheck, setVpwCheck] = useState<VpwCheck | null>(null);
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [emissions, setEmissions] = useState<EmissionStatus | null>(null);
   const [calibration, setCalibration] = useState<CalibrationInfo | null>(null);
@@ -65,6 +89,7 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
 
   function changeConnection(next: Connection) {
     if (busy.current) return;
+    setVpwCheck(null);
     if (next.port !== connection.port) {
       next = {
         ...next,
@@ -82,6 +107,7 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
       setCheck(null);
     }
     setDiscovery(null);
+    setDetail(null);
     setEmissions(null);
     setCalibration(null);
     setTrouble(null);
@@ -112,8 +138,10 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
   }
 
   function forgetAdapter() {
+    setVpwCheck(null);
     setCheck(null);
     setDiscovery(null);
+    setDetail(null);
     setEmissions(null);
     setCalibration(null);
     setResponders([]);
@@ -129,7 +157,7 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
 
   const pendingExports = [capture, ...prior].filter(needsExport).length;
 
-  async function perform(kind: Task, file?: File) {
+  async function perform(kind: Task, file?: File, request?: DetailRequest) {
     if (busy.current) return;
     const { keep, eviction } = reserveHistory(capture, prior);
     if (['read', 'log', 'replay', 'import'].includes(kind) && eviction && needsExport(eviction)) {
@@ -161,10 +189,12 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
     };
     try {
       if (kind === 'scan') {
+        setVpwCheck(null);
         setCalibration(null);
         setAdapters(null);
         setCheck(null);
         setDiscovery(null);
+        setDetail(null);
         setEmissions(null);
         setResponders([]);
         setConnection({
@@ -190,17 +220,43 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
       const issue = connectionProblem(connection);
       if (issue || !adapters?.some((a) => a.name === connection.port))
         throw new Error(issue ?? 'Select a port from the latest scan.');
+      if (kind === 'monitor') {
+        if (receiver) throw new Error('Save or dismiss the previous receiver capture first.');
+        if (
+          connection.baudRate !== 38400 ||
+          connection.protocol !== 'j1850-vpw' ||
+          connection.ecuSource
+        )
+          throw new Error('Use the WRAITH-Link RX profile at 38,400 baud without a selected ECU.');
+        forgetAdapter();
+        setReceiver(await bridge.monitorLink(connection, monitorSeconds, setReceiver));
+        return;
+      }
       if (kind === 'adapter') {
         forgetAdapter();
         setCheck(await bridge.checkAdapter(connection));
         return;
       }
-      if (kind === 'probe') {
+      if (kind === 'once' || kind === 'probe') {
+        setVpwCheck(null);
         setCalibration(null);
         setDiscovery(null);
+        setDetail(null);
         setEmissions(null);
         if (!check || check.port !== connection.port || check.baudRate !== connection.baudRate)
           throw new Error('Check the selected adapter before discovery.');
+        if ([check.adapterIdentity, check.resetBanner].some((name) => /WRAITH-Link/i.test(name)))
+          throw new Error(
+            'Use the receiver monitor for WRAITH-Link RX. Vehicle queries are unavailable.',
+          );
+        if (kind === 'once') {
+          if (connection.protocol !== 'j1850-vpw' || connection.ecuSource)
+            throw new Error('Select J1850 VPW and check the adapter again before the first query.');
+          const result = await bridge.checkVpw(connection, check.adapterIdentity);
+          verifyCheck(result, check);
+          setVpwCheck(result);
+          return;
+        }
         const info = await bridge.probe(connection, check.adapterIdentity);
         if (
           info.adapterIdentity !== check.adapterIdentity ||
@@ -219,6 +275,30 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
         return;
       }
       if (!discovery) throw new Error('Discover the ECU before requesting measurements.');
+      if (kind === 'detail') {
+        if (
+          !request ||
+          connection.protocol !== 'j1850-vpw' ||
+          discovery.protocol !== 'j1850-vpw' ||
+          connection.ecuSource !== discovery.ecuSource ||
+          !discovery.rawSupportPayloads?.length
+        )
+          throw new Error('Discover the selected VPW source before requesting details.');
+        if (request.kind === 'current' && !discovery.supportedPids.includes(request.pid))
+          throw new Error('This field was not advertised.');
+        if (
+          request.kind === 'freeze-value' &&
+          (!detail?.freeze ||
+            detail.freeze.trigger !== request.trigger ||
+            !detail.freeze.pids.includes(request.pid))
+        )
+          throw new Error('Check the freeze-frame index first.');
+        setDetail(null);
+        setDetail(
+          verifyDetail(await bridge.vpwDetail(connection, discovery, request), request, discovery),
+        );
+        return;
+      }
       if (kind === 'status') {
         setEmissions(null);
         if (!discovery.supportedPids.includes(1))
@@ -269,6 +349,7 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
           return;
         }
         setDiscovery(null);
+        setDetail(null);
         setEmissions(null);
         setCalibration(null);
         if (['discovery_changed', 'ecu_not_found'].includes(log.summary.issue?.code ?? '')) {
@@ -282,13 +363,23 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
         const captured = partial as Capture;
         setCapture({ ...captured, interruption: issue.message, summary: undefined });
       }
-      if (kind === 'read' || kind === 'log' || kind === 'calibration' || kind === 'status') {
+      if (
+        kind === 'detail' ||
+        kind === 'read' ||
+        kind === 'log' ||
+        kind === 'calibration' ||
+        kind === 'status'
+      ) {
         setDiscovery(null);
+        setDetail(null);
         setEmissions(null);
         setCalibration(null);
       }
       if (
+        kind === 'once' ||
+        kind === 'monitor' ||
         issue.code === 'adapter_changed' ||
+        issue.code === 'passive_listener' ||
         (issue.details?.adapterAlert && kind !== 'replay' && kind !== 'import')
       ) {
         forgetAdapter();
@@ -297,6 +388,7 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
         setAdapters(null);
         setCheck(null);
         setDiscovery(null);
+        setDetail(null);
         setEmissions(null);
         setCalibration(null);
         setResponders([]);
@@ -321,6 +413,7 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
       }
       recordIssue(issue, kind);
     } finally {
+      if (!['scan', 'replay', 'import', 'monitor'].includes(kind)) setTraceRevision((n) => n + 1);
       busy.current = false;
       setTask(null);
       setCancelling(false);
@@ -340,6 +433,9 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
   }
   const hardware =
     task === 'adapter' ||
+    task === 'monitor' ||
+    task === 'detail' ||
+    task === 'once' ||
     task === 'probe' ||
     task === 'calibration' ||
     task === 'status' ||
@@ -347,9 +443,26 @@ export function useDiagnostics(showCapture: () => void, stopSimulation: () => vo
     task === 'log';
   return {
     adapters,
+    detail,
+    readDetail: (request: DetailRequest) => perform('detail', undefined, request),
+    receiver,
+    dismissReceiver: () => {
+      if (!busy.current) setReceiver(null);
+    },
+    monitorSeconds,
+    setMonitorSeconds,
+    showSerial,
+    setShowSerial,
+    traceRevision,
+    forgetTraces: () => {
+      setShowSerial(false);
+      setTraceRevision((n) => n + 1);
+    },
+    forgetAdapter,
     connection,
     changeConnection,
     check,
+    vpwCheck,
     discovery,
     calibration,
     emissions,

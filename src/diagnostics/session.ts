@@ -16,6 +16,7 @@ import type {
 import { errorText } from '../ui/download';
 
 export const signals = catalog.filter((item) => item.unit !== 'bitmap');
+export const MAX_LOG_PIDS = 12;
 export const signal = (pid: number) => signals.find((item) => item.pid === pid);
 export const hex = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
 export const protocolName: Record<Protocol, string> = {
@@ -81,6 +82,7 @@ export function sameDiscovery(actual: Discovery, expected: Discovery) {
 
 export function logProblem(config: LogConfig, discovery: Discovery): string | null {
   if (!config.pids.length) return 'Select at least one supported channel.';
+  if (config.pids.length > MAX_LOG_PIDS) return 'Select up to 12 channels per session.';
   if (
     config.pids.some((pid) => !signal(pid) || !discovery.supportedPids.includes(pid)) ||
     new Set(config.pids).size !== config.pids.length
@@ -117,6 +119,8 @@ export function suggestedCheck(code: string, command?: string, alert?: string): 
   if (advice) return advice;
   if (code === 'port_changed')
     return 'Use Scan for adapters and verify the device. The serial port changed before any commands were sent.';
+  if (code === 'passive_listener')
+    return 'Keep ELM controls off the listener port. Use Review WRAITH-Link capture with the saved .health.tsv and .txt files.';
   if (code === 'adapter_changed')
     return 'The adapter identity changed. Confirm the selected USB port and repeat Check adapter. No ECU query was required.';
   if (command === '0101' || command === '03')
@@ -169,9 +173,17 @@ export function setupReport(
 ) {
   const rehearsal = issue.task === 'replay';
   const adapterAlert = knownAlert(issue.details?.adapterAlert);
-  const hardware = ['adapter', 'probe', 'calibration', 'status', 'read', 'log'].includes(
-    issue.task,
-  );
+  const hardware = [
+    'adapter',
+    'monitor',
+    'detail',
+    'once',
+    'probe',
+    'calibration',
+    'status',
+    'read',
+    'log',
+  ].includes(issue.task);
   return {
     schemaVersion: 1,
     artifactType: 'wraith-diagnostic-issue',
@@ -190,7 +202,10 @@ export function setupReport(
           commandTimeoutMs: connection.commandTimeoutMs,
         }
       : undefined,
-    suggestion: suggestedCheck(issue.code, issue.details?.adapterCommand, adapterAlert),
+    suggestion:
+      issue.task === 'monitor'
+        ? 'The RX monitor needs its dedicated running image at 38,400 baud. A port reset may have cleared RAM. Keep the listener and bench modes on their separate tools.'
+        : suggestedCheck(issue.code, issue.details?.adapterCommand, adapterAlert),
     hardwareVerified: false,
   };
 }

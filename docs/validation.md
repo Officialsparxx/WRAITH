@@ -1,21 +1,21 @@
 # Software verification
 
-**2026-12-25 · WRAITH 0.1.0 · Windows x64 preview**
+**2027-01-02 · WRAITH 0.1.0 · Windows x64 preview**
 
-The local checks use synthetic data, a virtual ELM, an isolated WebView2 profile and short-lived local test files. No physical serial port was opened. No controller image was acquired, modified or restored. A passing test is evidence for the named software behavior only.
+The local suite uses synthetic data, scripted ELM transports, an isolated WebView2 profile and short-lived local test files. Optional inputs include previously recorded files. No physical port is opened by the suite. The [Link investigation](diagnostic-evidence.md#where-the-evidence-ends) separately exercised the detached receiver and captured two on-car Mode 01 sessions. These checks use only closed files. No controller image was acquired, modified or restored. A passing test covers only the named software behavior.
 
 ## What was checked
 
 | Check | Coverage |
 | --- | --- |
-| 153 Rust tests | Core data and file limits, revision checks, backup assembly, transport parsing, pacing, cancellation, status, IDs, saved evidence, CLI, native worker and typed saves |
-| 48 frontend unit tests | Table operations and bounds, selection, history, serialization, charts, interrupted streams, adapter alerts and connection state |
-| 27 Playwright browser tests | Editor and 3D interaction, keyboard use, synthetic scenarios, report and session flow, file errors, short laptop layouts, assistant settings and a mocked desktop bridge |
-| 32 CLI command schemas | Draft 2020-12 validation, response envelopes, capability and side-effect parity. Device examples are schema-checked only. |
+| 176 Rust tests | Core data and file limits, revision checks, backup assembly, RX monitoring, typed VPW requests, private traces, transport parsing, pacing, cancellation, status, IDs, saved evidence, CLI, native worker and typed saves |
+| 173 frontend and 7 listener tests with optional evidence | Table operations, interrupted streams, connection state, strict VPW decoding, frame grouping, simulated changes, ELM trace review, SCOPE, PULSE, FIXTURE, PROBE, digital edge files, listener files, 17-channel snapshots and single-frame Mode 03 inputs |
+| 49 browser tests including optional evidence | Offline HTML, snapshots, Mode 03 fragments, partial runs, measurement units, visit inventory, digital comparison of 18 paired synthetic logs and the saved detached fixture, responsive trace controls, conflicting claims and native bridge simulations, editor and 3D interaction, keyboard use, synthetic scenarios, report and session flow, file errors, short laptop layouts, assistant settings and a mocked desktop bridge |
+| 35 CLI command schemas | Draft 2020-12 validation, response envelopes, capability and side-effect parity. Device examples are schema-checked only. |
 | 13 offline CLI cases | JSON and NDJSON agree across all 11 rehearsal scenarios and both explicit ECU choices. Compare each retained observation, subsequent review, error details and exit status. |
-| Cross-runtime checks | Rust and TypeScript agree on project data, proposal revisions, diagnostics, examples and both session plans |
+| Cross-runtime checks | Rust and TypeScript agree on project data, proposal revisions, diagnostics, examples and both session plans. The scalar check compares 300 synthetic observations across all 75 numeric PIDs. |
 | Assistant process | Stdio initialization, discovery, scoped tool lists, immutable startup inputs, missing samples, recomputed results, identifier filtering and rejected device calls |
-| Native WebView2 | Actual Windows app, offline replay through Rust, JSON and NDJSON round trips, evidence review, 7,200 observations, 600 RPM/pressure pairs, two 4 MiB files, hash-bound table preview, manifest mismatch and unsaved-edit protection |
+| Native WebView2 | Actual Windows app, isolated PID 00, snapshot and code file launches with valid and invalid inputs, bounded serial history, offline replay through Rust, JSON and NDJSON round trips, evidence review, 7,200 observations, 600 RPM/pressure pairs, two 4 MiB files, hash-bound table preview, manifest mismatch and unsaved-edit protection |
 | Portable distribution | Compare ZIP members, expanded files, per-file hashes, local executables and source snapshot. Exercise the packaged CLI and the offline practice data. |
 
 Fault tests cover missing prompts, partial serial writes, port reassignments, automatic-search timeouts, corrupt VPW checksums, unsupported frames, changed responders, incomplete calibration IDs, inconsistent reports and disconnected event streams. A reset following an apparent discovery frame prevents any further command. A reset during a log preserves the earlier observations. Only the recognized alert category reaches the MCP review. A simulated disk failure must not report a successful save. Changing a discovery report invalidates an earlier save message.
@@ -26,7 +26,17 @@ The Rust tests use recorded examples from public documentation and generated tes
 
 ## Reproduce the checks
 
-Run from the source directory with the prerequisites in the README. The local toolchain used Rust 1.97, Node 25.3 and Python 3.14. CI targets stable Rust, Node 24 and Python 3.12. Install Python test dependencies in a virtual environment if preferred. Packaging itself uses the standard library.
+The optional `python scripts/check-link-rx.py` test compiles trusted local WRAITH-Link parser sources with a C11 compiler and exercises them through pipes. It checks both simulated-voltage banners, SIM, quiet RX, CRC filtering, unknown traffic, fragmented serial reads and the Rust stop path. Specify `--link` for an alternate sibling checkout. This optional check needs Cargo and a compatible C compiler. Run it only on trusted source.
+
+The standalone viewer is produced by `npm run build:field`. Browser tests open the local HTML with networking disabled. Real file tests are conditional on private fixture locations and are skipped in a fresh checkout. The portable folder includes synthetic examples only.
+
+For the optional file tests, `WRAITH_TRACE_PAIRS` selects the folder of 18 synthetic FIXTURE and PROBE result/log pairs from Link. `WRAITH_DESK_FIXTURE` selects the specific detached echo result with 77 digital samples and its adjacent `.fixture.log`. `WRAITH_TIMER_TRACE` points to the separate internal control log for a rejection test. These are file paths for tests only. The file viewer and unit tests run with no hardware or external data sources.
+
+Run `python -B -m unittest discover -s scripts -p "test_qbd*.py"` for the [direct USB probe](qbd-usb.md). It tests synthetic Windows and Linux transfers, device selection, error handling and process timeouts. These fixtures do not open real hardware.
+
+On Windows, run `.\scripts\test-obd.ps1` in Windows PowerShell 5.1 and PowerShell 7. It uses fixture PnP properties, simulated serial I/O and a simulated CLI. It also compiles the native helper, checks the Windows DCB layout, rejects invalid ports and exercises startup classification and DTR gating. It does not enumerate or open hardware. The [manual USB checks](first-session.md#diagnose-a-windows-usb-connection) are separate from CI.
+
+Run from the source directory with the prerequisites in the README. The local toolchain used Rust 1.101.0 Windows GNU, LLVM-MinGW clang, Node 24.24.0 and Python 3.12.8. CI targets stable Rust, Node 24 and Python 3.12. Install Python test dependencies in a virtual environment if preferred. Packaging itself uses the standard library.
 
 ```powershell
 npm ci

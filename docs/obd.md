@@ -1,8 +1,8 @@
 # Read-only OBD backend
 
-WRAITH now has an original Rust backend for bounded ELM327 diagnostic sessions. The implementation has software tests; it has **not been verified with a physical adapter or vehicle**. Development tests use scripted transports and reference frames, and do not open serial ports.
+WRAITH uses an original Rust backend for bounded ELM327 diagnostic sessions. The normal Rev C RX receiver profile has completed detached USB-only sessions. The [separate Link procedure](link-readers.md) recorded on-car VPW replies in two sessions. ELM vehicle operations still need their own tests. Development tests use scripted transports and reference frames without opening serial ports.
 
-Read-only diagnostics transmit queries and temporary ELM configuration. WRAITH supports Mode 01 discovery and measurements, a separate lamp/readiness check, limited VPW Mode 03 confirmed codes and optional VPW Mode 09 IDs. There is no firmware read, calibration write, code clear, actuator control or arbitrary command operation. Begin with the [stationary first-session guide](first-session.md).
+Read-only diagnostics transmit queries and temporary ELM configuration. WRAITH supports Mode 01 discovery and measurements, a separate lamp/readiness check, VPW frame 00 freeze data, limited confirmed and pending code checks and optional VPW calibration IDs. The independent RX mode sends no vehicle requests. There is no firmware read, calibration write, code clear, actuator control or arbitrary command operation. Begin with the [next-visit checklist](next-visit.md).
 
 A connector, a diagnostic protocol, and a tuning implementation are separate things. USB-to-OBD-II describes the connection, not the cable's chipset, firmware, driver API, electrical protocols, or programming capabilities. The CmeRto USB listing identifies a product class. Its actual command set, USB driver and VPW electronics remain unverified. Commercial support for a model does not establish WRAITH support for that vehicle. See [compatibility](compatibility.md) and the [primary research references](obd-references.md).
 
@@ -14,7 +14,7 @@ A connector, a diagnostic protocol, and a tuning implementation are separate thi
 - A single selected ECU. Multiple responders are preserved separately; WRAITH requires an explicit source selection when discovery is ambiguous.
 - No proprietary knock, transmission, calibrated wideband, VIN or unrestricted multi-frame service. A VPW ID query reads identifiers only.
 
-The catalogue contains **12 measurement decoders and 3 discovery bitmaps**. It reports software capabilities, not a particular vehicle's supported measurements. Discovery reads that ECU's supported-PID bitmaps. An unavailable measurement stays unavailable; it must never be interpreted as zero. Bitmap PIDs are reserved for discovery and cannot be requested as scalar readings or logged channels.
+The catalogue contains **75 numeric measurement definitions and 3 discovery bitmaps**. At most 12 unique channels can be logged together. Use `obd.catalog` for the entire numeric list. The table below shows a starting subset. An unavailable measurement stays unavailable. The three bitmap PIDs are discovery-only. An additional 18 VPW fields can be read individually. See [coverage and interpretation](diagnostic-evidence.md#read-coverage).
 
 | PID (hex) | PID (decimal, used in JSON) | Measurement |
 | --- | ---: | --- |
@@ -48,6 +48,9 @@ Send one UTF-8 JSON document on standard input with `protocolVersion:1` and `com
 | `obd.review_discovery` | `{text}` | Offline consistency and channel review of an exported discovery or CLI probe |
 | `obd.review`, `obd.review_status` | `{text}` | Checked local log or status text |
 | `obd.adapter` | `{connection}` | Opens the named port, resets and identifies only the adapter |
+| `obd.link_monitor` | `{connection,expectedAdapterIdentity,seconds}` | Exact Link RX identity on the scanned port, one monitor and a private receiver log. Zero vehicle queries. |
+| `obd.vpw_check` | `{connection,expectedAdapterIdentity}` | One VPW 01 00 vehicle request with no continuation or retry. Returns every verified reply and latency. |
+| `obd.vpw_detail` | `{connection,expectedDiscovery,request}` | Recheck discovery and request one current field, pending codes, a freeze index or a stored frame 00 field. |
 | `obd.probe` | `{connection,expectedAdapterIdentity?}` | Discovers the selected adapter and ECU |
 | `obd.read` | `{connection,pids?,expectedDiscovery?}` | Rediscovers, then collects one cycle |
 | `obd.log` | `{connection,config?,expectedDiscovery?}` | Rediscovers, then collects a bounded log |
@@ -83,7 +86,7 @@ The virtual transport builds frames, CRCs, adapter prompts and timeouts. It exer
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `port` | Required | Exact selected serial-port name, such as `COM7`; do not guess or enumerate by opening ports |
-| `expectedPortFingerprint` | Optional for CLI v1 | Exact 64-digit hex `portFingerprint` from the selected `adapters.list` entry. The desktop includes it automatically. |
+| `expectedPortFingerprint` | Required by the desktop and all three operations below | Exact 64-digit hex `portFingerprint` from the selected `adapters.list` entry. Older CLI v1 operations accept omission. |
 | `baudRate` | 38400 | Host-to-adapter baud rate; no automatic baud probing |
 | `protocol` | `"j1850-vpw"` | `"j1850-vpw"` explicitly requests VPW; `"auto"` permits adapter protocol discovery |
 | `ecuSource` | Omitted | Exact discovered ECU source, as a hex string: for example `"10"`, `"7E8"`, or `"18DAF110"` |
@@ -94,6 +97,16 @@ The baud rate must be 1200–2000000 and must match the actual adapter. Automati
 The `auto` setting allows a bus search, including protocols outside this parser. The first `0100` can take up to 15 seconds even with a shorter normal timeout. WRAITH checks cancellation between serial reads (configured I/O timeout 100 ms) and during pacing. After a partial write, completing and draining the command can take up to its deadline. Cancellation during an unfinished reply drops the entire session. Driver or OS stalls can add delay. An explicit VPW session avoids the automatic search.
 
 `ecuSource` is a string containing a hexadecimal address; PID arrays contain JSON decimal numbers. For example, the RPM request is decimal `12`, while decimal `17` is throttle position. Do not write `0x0C` in JSON.
+
+### Receiver and VPW contracts
+
+These are deliberate serial operations. Use `wraith schema` to inspect their contracts offline. Keep the current port fingerprint private. Re-scan after a disconnect. Only use an identified, separately qualified VPW adapter for diagnostic requests.
+
+- **`obd.link_monitor`** requires `connection.port`, `expectedPortFingerprint` inside the connection, `protocol:"j1850-vpw"`, `baudRate:38400`, no ECU source, top-level `expectedAdapterIdentity:"ELM327-compatible WRAITH-Link RX"` and integer `seconds` from 1 to 60. Both ATZ and ATI must identify that receiver on the same handle. Setup confirms protocol 2 before one ATMA. WRAITH sends one CR to request stop while monitoring. A receiver-originated stop can already have ended the session. LISTEN and simulated profiles are ineligible.
+- **`obd.vpw_check`** needs a scanned VPW connection without ECU source and the `expectedAdapterIdentity` returned by `obd.adapter`. One functional Mode 01 PID 00 request follows successful setup. Every response must match its header, payload and checksum, and the adapter must confirm the protocol. Save the complete output. The result cannot substitute for discovery.
+- **`obd.vpw_detail`** requires the scanned VPW connection with `ecuSource`, an exact VPW `expectedDiscovery` from `obd.probe` including its support payloads and one `request` object. Use `{"kind":"current","pid":12}` for advertised RPM, `{"kind":"pending"}` for Mode 07, or `{"kind":"freeze-index"}` for Mode 02 frame 00. A stored value needs `{"kind":"freeze-value","pid":12,"trigger":768}` with the actual nonzero trigger from the preceding freeze index. The numbers shown are examples. JSON PIDs and trigger words are decimal. Stored PID 02 is reserved for the index. Discovery, the separate freeze support map and trigger are checked again before a stored value is read.
+
+Results can be reviewed locally in **ELM serial transcript or RX log**. The desktop has a bounded in-memory ELM history and optional live preview. The CLI does not automatically save an ELM transcript. No live operation is exposed to MCP.
 
 ### Discovery and session binding
 
@@ -276,12 +289,12 @@ RPM versus manifold absolute pressure coverage is available only when both decim
 
 ## First hardware validation, when an adapter is available
 
-These are manual steps for a future test. They have not been executed during development.
+These steps apply to a separately qualified ELM interface. The supervised Link operations used a different controller and do not qualify this path.
 
 1. Identify the cable model, chipset or advertised command interface, driver, actual serial-port name, and baud rate. Check that the vehicle-side interface includes J1850 VPW for the Riviera research target. Record the adapter's firmware response without treating it as authentication.
 2. Start with the vehicle stationary, ignition on and engine off, using the adapter manufacturer's connection procedure and stable vehicle power. No tuning or programming operation is part of this test.
 3. Run `adapters.list` and `obd.catalog` first. Confirm that the chosen port corresponds to the intended cable. Close other software using it.
-4. Run one explicit VPW probe. Inspect the response protocol, source addresses, supported-PID set, and errors. Stop on unexpected adapter behavior. If there are multiple responders, identify and explicitly select the intended ECU.
+4. Use `obd.adapter` and then `obd.vpw_check` for the first exchange. Save the result. Only after a verified reply use `obd.probe` for full discovery. Inspect protocol, addresses and support before selecting a module. Stop on unexpected adapter behavior or uncertain source identity.
 5. Request one known supported PID, then a short bounded log. For example, use a few cycles of supported RPM and temperature PIDs. Treat any zero RPM as a reported measurement, not proof of overall correctness; compare readings with independently known conditions.
 6. Retain the original JSON or NDJSON, command configuration, timestamps, software revision, adapter model/firmware, and vehicle/PCM identification. Review missing observations, CRC failures, and latency before considering further tests. Keep full VINs and private serial numbers out of public reports.
 

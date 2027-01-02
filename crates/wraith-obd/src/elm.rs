@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use thiserror::Error;
 
+pub mod detail;
+pub mod monitor;
+
 pub const MAX_RESPONSE_BYTES: usize = 8192;
 /// Older J1850 ECUs may need at least 100 ms between request starts. Use margin.
 pub const MIN_REQUEST_SPACING: Duration = Duration::from_millis(120);
@@ -247,6 +250,9 @@ impl<'a> Expected<'a> {
                 "Invalid expected adapter identity".into(),
             ));
         }
+        if self.banner().is_some_and(monitor::reserved) {
+            return Err(monitor::unsupported());
+        }
         if let Self::Discovery(info) = self {
             if !info.consistent()
                 || info.port == "offline-replay"
@@ -276,6 +282,48 @@ pub struct PidSample {
     pub latency_ms: u64,
 }
 
+/// Deliberately not a ConnectionInfo. One bitmap cannot authorize logging,
+/// identify a controller, or stand in for discovery of subsequent pages.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VpwCheck {
+    pub port: String,
+    pub baud_rate: u32,
+    pub adapter_identity: String,
+    pub latency_ms: u64,
+    pub replies: Vec<VpwReply>,
+    pub hardware_verified: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VpwReply {
+    pub source: String,
+    /// Complete validated line including J1850 header and CRC.
+    pub frame: String,
+    pub supported_pids: Vec<u8>,
+}
+
+struct FirstPage {
+    responses: Vec<EcuResponse>,
+    lines: Vec<String>,
+    latency_ms: u64,
+}
+
+pub fn validate_vpw_check(config: &ConnectionConfig, banner: &str) -> Result<(), ObdError> {
+    Expected::Adapter(banner).validate(config)?;
+    if config.expected_port_fingerprint.is_none()
+        || config.protocol != ProtocolPreference::J1850Vpw
+        || config.ecu_source.is_some()
+        || !identity(banner, "ATI").is_ok_and(|value| value == banner)
+    {
+        return Err(ObdError::InvalidConfig(
+            "The one-request check requires a scanned port fingerprint, checked adapter identity, J1850 VPW and no preselected ECU".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Error)]
 pub enum ObdError {
     #[error("Invalid connection configuration: {0}")]
@@ -284,6 +332,8 @@ pub enum ObdError {
     Transport(String),
     #[error("Adapter command exceeded its deadline; the session is closed")]
     Timeout,
+    #[error("Received WRAITH-Link passive listener output. This mode has no ELM command channel. No vehicle query was sent.")]
+    PassiveListener,
     #[error("Adapter response exceeded 8192 bytes; the session is closed")]
     ResponseTooLarge,
     #[error("Malformed adapter response: {0}")]
@@ -326,6 +376,7 @@ impl ObdError {
             Self::InvalidConfig(_) => "invalid_connection_config",
             Self::Transport(_) => "adapter_io",
             Self::Timeout => "adapter_timeout",
+            Self::PassiveListener => "passive_listener",
             Self::ResponseTooLarge => "adapter_response_too_large",
             Self::MalformedResponse(_) => "malformed_response",
             Self::Adapter(_) | Self::SetupAlert(_) => "adapter_error",
@@ -418,16 +469,24 @@ enum Command {
     TryProtocol(ProtocolPreference),
     DetectedProtocol,
     ProtocolClose,
+    MonitorAll,
+    StopLinkRx,
     Mode01(u8),
     Calibration(calibration::Query),
     ConfirmedCodes,
+    PendingCodes,
+    Freeze(u8),
 }
 
 impl Command {
     fn is_vehicle_query(&self) -> bool {
         matches!(
             self,
-            Self::Mode01(_) | Self::Calibration(_) | Self::ConfirmedCodes
+            Self::Mode01(_)
+                | Self::Calibration(_)
+                | Self::ConfirmedCodes
+                | Self::PendingCodes
+                | Self::Freeze(_)
         )
     }
     fn text(&self) -> String {
@@ -445,9 +504,14 @@ impl Command {
             Self::TryProtocol(ProtocolPreference::Auto) => "ATTP0".into(),
             Self::DetectedProtocol => "ATDPN".into(),
             Self::ProtocolClose => "ATPC".into(),
+            Self::MonitorAll => "ATMA".into(),
+            // Only the exact, identified Link RX monitor uses a single CR to stop.
+            Self::StopLinkRx => String::new(),
             Self::Mode01(pid) => format!("01{pid:02X}"),
             Self::Calibration(query) => query.text().into(),
             Self::ConfirmedCodes => "03".into(),
+            Self::PendingCodes => "07".into(),
+            Self::Freeze(pid) => format!("02{pid:02X}00"),
         }
     }
 }
@@ -456,7 +520,7 @@ pub struct ElmSession {
     transport: Option<Box<dyn Transport>>,
     config: ConnectionConfig,
     info: ConnectionInfo,
-    last_request_start: Option<Duration>,
+    last_request_drained: Option<Duration>,
 }
 
 impl ElmSession {
@@ -483,6 +547,9 @@ impl ElmSession {
         }
         if !reset_banner.eq_ignore_ascii_case(&session.info.adapter_identity) {
             notes.push("Reset and identification banners differ. Record both when diagnosing this adapter.");
+        }
+        if reset_banner == monitor::RX {
+            notes.push("WRAITH-Link receiver only. Use the input monitor. OBD requests are unavailable on this mode.");
         }
         Ok(AdapterCheck {
             port: session.info.port,
@@ -526,6 +593,9 @@ impl ElmSession {
         {
             return Err(ObdError::AdapterChanged.at("ATI"));
         }
+        if monitor::reserved(&session.info.adapter_identity) {
+            return Err(monitor::unsupported());
+        }
         session.discover(cancel)?;
         if let Expected::Discovery(info) = expected {
             if !info.agrees_with(session.info()) {
@@ -556,7 +626,7 @@ impl ElmSession {
                 hardware_verified: false,
             },
             config,
-            last_request_start: None,
+            last_request_drained: None,
         };
         session
             .transport
@@ -570,10 +640,48 @@ impl ElmSession {
         let (identity_response, _) = session.initialization_exchange(Command::Identify, cancel)?;
         session.info.adapter_identity =
             identity(&identity_response, "ATI").map_err(|e| e.at("ATI"))?;
+        if (monitor::reserved(&reset_banner) || monitor::reserved(&session.info.adapter_identity))
+            && (reset_banner != monitor::RX || session.info.adapter_identity != monitor::RX)
+        {
+            return Err(monitor::unsupported().at("ATI"));
+        }
         Ok((session, reset_banner))
     }
 
-    fn discover(&mut self, cancel: &AtomicBool) -> Result<(), ObdError> {
+    /// Issue just one functional 01 00. No automatic protocol search,
+    /// additional PID pages, responder selection, or retry on failure.
+    pub fn vpw_check(
+        transport: Box<dyn Transport>,
+        config: ConnectionConfig,
+        expected_adapter_identity: &str,
+        cancel: &AtomicBool,
+    ) -> Result<VpwCheck, ObdError> {
+        validate_vpw_check(&config, expected_adapter_identity)?;
+        let (mut session, _) = Self::identify(transport, config, cancel)?;
+        if session.info.adapter_identity != expected_adapter_identity {
+            return Err(ObdError::AdapterChanged.at("ATI"));
+        }
+        let first = session.first_page(cancel)?;
+        let mut replies = Vec::with_capacity(first.responses.len());
+        for (reply, line) in first.responses.into_iter().zip(first.lines) {
+            replies.push(VpwReply {
+                source: reply.source,
+                frame: line.split_ascii_whitespace().collect::<Vec<_>>().join(" "),
+                supported_pids: pid::supported_pids(0, &reply.payload)?,
+            });
+        }
+        check_cancel(cancel)?;
+        Ok(VpwCheck {
+            port: session.info.port,
+            baud_rate: session.info.baud_rate,
+            adapter_identity: session.info.adapter_identity,
+            latency_ms: first.latency_ms,
+            replies,
+            hardware_verified: false,
+        })
+    }
+
+    fn configure_format(&mut self, cancel: &AtomicBool) -> Result<(), ObdError> {
         // ATM0 prevents memory-on protocol retention. ATTP (not ATSP) avoids
         // the immediate EEPROM save performed by nonzero ATSP commands.
         let base_commands = [
@@ -596,6 +704,10 @@ impl ElmSession {
             let (response, _) = self.initialization_exchange(command, cancel)?;
             expect_ok(&response, &text).map_err(|e| e.at(&text))?;
         }
+        Ok(())
+    }
+    fn first_page(&mut self, cancel: &AtomicBool) -> Result<FirstPage, ObdError> {
+        self.configure_format(cancel)?;
         // ATDPN is meaningful after protocol discovery, so retain the complete
         // 0100 response until the actual protocol number is known. With ATTP0
         // this request also runs the adapter's protocol search.
@@ -603,7 +715,7 @@ impl ElmSession {
             ProtocolPreference::Auto => AUTO_SEARCH_TIMEOUT.max(self.command_timeout()),
             ProtocolPreference::J1850Vpw => self.command_timeout(),
         };
-        let (initial, _) =
+        let (initial, latency_ms) =
             self.initialization_exchange_within(Command::Mode01(0x00), discovery_timeout, cancel)?;
         // Reject a status even when it follows apparent frames. A reset or
         // buffer overflow invalidates the exchange before any further command.
@@ -623,8 +735,18 @@ impl ElmSession {
             return Err(ObdError::ProtocolMismatch.at("ATDPN"));
         }
         self.info.protocol = protocol;
-        let responses = protocol::parse_lines(protocol, initial, 0x00)
+        let responses = protocol::parse_lines(protocol, initial.clone(), 0x00)
             .map_err(|e| ObdError::from(e).at("0100"))?;
+        Ok(FirstPage {
+            responses,
+            lines: initial,
+            latency_ms,
+        })
+    }
+
+    fn discover(&mut self, cancel: &AtomicBool) -> Result<(), ObdError> {
+        let FirstPage { responses, .. } = self.first_page(cancel)?;
+        let protocol = self.info.protocol;
         self.info.responders = responses
             .iter()
             .map(|response| response.source.clone())
@@ -713,7 +835,7 @@ impl ElmSession {
     /// Expose pacing to the logger so it can observe cancellation and
     /// duration limits *before* the next request is placed on the wire.
     pub(crate) fn request_delay(&self) -> Duration {
-        match (self.transport.as_ref(), self.last_request_start) {
+        match (self.transport.as_ref(), self.last_request_drained) {
             (Some(transport), Some(last)) => last
                 .saturating_add(MIN_REQUEST_SPACING)
                 .saturating_sub(transport.elapsed()),
@@ -832,49 +954,19 @@ impl ElmSession {
         // Retain a final spacing guard for direct (non-logger) callers.
         let delay = self.request_delay();
         let transport = self.transport.as_mut().ok_or(ObdError::Closed)?;
-        if command.is_vehicle_query() {
-            if !delay.is_zero() {
-                transport.sleep(delay);
-            }
-            self.last_request_start = Some(transport.elapsed());
+        if command.is_vehicle_query() && !delay.is_zero() {
+            transport.sleep(delay);
         }
         let start = transport.elapsed();
         let deadline = start.saturating_add(timeout);
-        let mut wire = command.text().into_bytes();
-        wire.push(b'\r');
-        let mut written = 0;
-        while written < wire.len() {
-            // Once a partial command has been written, finish its CR under
-            // the normal deadline. Do not leave a predictable partial line
-            // on cancellation, and never send a follow-up to interrupt it.
-            if written == 0 {
-                check_cancel(cancel)?;
-            }
-            ensure_before_deadline(transport.as_ref(), deadline)?;
-            match transport.write(&wire[written..]) {
-                Ok(0) => return Err(ObdError::Transport("Serial write made no progress".into())),
-                Ok(count) if count <= wire.len() - written => written += count,
-                Ok(_) => {
-                    return Err(ObdError::Transport(
-                        "Transport reported an impossible write length".into(),
-                    ))
-                }
-                Err(error) if retryable(&error) => transport.sleep(Duration::from_millis(1)),
-                Err(error) => return Err(ObdError::Transport(error.to_string())),
-            }
-        }
-        loop {
-            ensure_before_deadline(transport.as_ref(), deadline)?;
-            if transport
-                .pending_output()
-                .map_err(|error| ObdError::Transport(error.to_string()))?
-                == 0
-            {
-                break;
-            }
-            transport.sleep(Duration::from_millis(1));
+        write_command(transport.as_mut(), command, deadline, cancel)?;
+        // Account for serial drain and differing command lengths. Measuring
+        // from the first byte can place two CRs closer than the guard.
+        if command.is_vehicle_query() {
+            self.last_request_drained = Some(transport.elapsed());
         }
         let mut response = Vec::new();
+        let mut line_start = 0;
         let mut received = 0usize;
         let mut buffer = [0u8; 512];
         loop {
@@ -908,6 +1000,27 @@ impl ElmSession {
                 if byte == 0 {
                     continue;
                 } // ELM documentation allows ignorable NULs.
+                if matches!(command, Command::Reset | Command::Identify)
+                    && matches!(byte, b'\r' | b'\n' | b'>')
+                {
+                    let line = &response[line_start..];
+                    if [
+                        b"FIXTURE ".as_slice(),
+                        b"PULSE ",
+                        b"SCOPE ",
+                        b"BENCH ",
+                        b"PUMP ",
+                    ]
+                    .iter()
+                    .any(|prefix| line.starts_with(prefix))
+                    {
+                        return Err(ObdError::Adapter("WRAITH-Link bench or input capture firmware has no ELM command channel. Open its saved file instead.".into()));
+                    }
+                    if passive_listener_status(line) {
+                        return Err(ObdError::PassiveListener);
+                    }
+                    line_start = response.len() + 1;
+                }
                 if byte == b'>' {
                     if buffer[index + 1..count]
                         .iter()
@@ -935,6 +1048,78 @@ impl ElmSession {
                 response.push(byte);
             }
         }
+    }
+}
+
+fn write_command(
+    transport: &mut dyn Transport,
+    command: &Command,
+    deadline: Duration,
+    cancel: &AtomicBool,
+) -> Result<(), ObdError> {
+    let mut wire = command.text().into_bytes();
+    wire.push(b'\r');
+    let mut written = 0;
+    while written < wire.len() {
+        // Once a partial command has been written, finish its CR under
+        // the normal deadline. Do not leave a predictable partial line
+        // on cancellation, and never send a follow-up to interrupt it.
+        if written == 0 {
+            check_cancel(cancel)?;
+        }
+        ensure_before_deadline(transport, deadline)?;
+        match transport.write(&wire[written..]) {
+            Ok(0) => return Err(ObdError::Transport("Serial write made no progress".into())),
+            Ok(count) if count <= wire.len() - written => written += count,
+            Ok(_) => {
+                return Err(ObdError::Transport(
+                    "Transport reported an impossible write length".into(),
+                ))
+            }
+            Err(error) if retryable(&error) => transport.sleep(Duration::from_millis(1)),
+            Err(error) => return Err(ObdError::Transport(error.to_string())),
+        }
+    }
+    loop {
+        ensure_before_deadline(transport, deadline)?;
+        if transport
+            .pending_output()
+            .map_err(|error| ObdError::Transport(error.to_string()))?
+            == 0
+        {
+            break;
+        }
+        transport.sleep(Duration::from_millis(1));
+    }
+    Ok(())
+}
+
+// Rev C emits newline-terminated status records without a prompt. Recognize
+// complete records during identification only, without probing the device
+// or inferring firmware from the USB bridge. Never retain device bytes.
+fn passive_listener_status(line: &[u8]) -> bool {
+    if line.len() > 60 || !line.starts_with(b"LISTEN ") {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(line) else {
+        return false;
+    };
+    let counter = |s: &str| {
+        if s.len() <= 10 && s.bytes().all(|b| b.is_ascii_digit()) {
+            s.parse::<u32>().ok()
+        } else {
+            None
+        }
+    };
+    match text.split(' ').collect::<Vec<_>>().as_slice() {
+        ["LISTEN", "READY", "1", mv] => mv.len() <= 4 && counter(mv).is_some(),
+        ["LISTEN", "TICK", second, edges, high, drops] => {
+            counter(second).is_some_and(|v| v > 0)
+                && counter(edges).is_some()
+                && counter(high).is_some_and(|v| v <= 1000)
+                && counter(drops).is_some()
+        }
+        _ => false,
     }
 }
 
@@ -1247,6 +1432,412 @@ mod tests {
             trace: trace.clone(),
         };
         (Box::new(transport), trace)
+    }
+
+    fn scanned() -> ConnectionConfig {
+        ConnectionConfig {
+            expected_port_fingerprint: Some("a".repeat(64)),
+            ..config()
+        }
+    }
+
+    #[test]
+    fn detail_requests_are_paced_and_end_the_session() {
+        let mut config = scanned();
+        config.ecu_source = Some("10".into());
+        for (query, wire, reply) in [
+            (
+                detail::Request::Pending {},
+                "07",
+                vec![0x47, 3, 0, 0, 0, 0, 0],
+            ),
+            (
+                detail::Request::Current { pid: 12 },
+                "010C",
+                vec![0x41, 12, 0, 4],
+            ),
+        ] {
+            let mut script = basic_script();
+            let mut data = vec![0x48, 0x6b, 0x10];
+            data.extend(reply);
+            data.push(protocol::j1850_crc(&data));
+            let hex = data
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            script.push(exchange(wire, format!("{hex}\r>")));
+            let (transport, trace) = scripted(script);
+            let session = ElmSession::connect(transport, config.clone()).unwrap();
+            let report = session.vpw_detail(query, &AtomicBool::new(false)).unwrap();
+            assert_eq!(report.frames, [hex]);
+            let trace = trace.lock().unwrap();
+            assert!(trace.closed);
+            let time = |request: &str| trace.commands.iter().find(|x| x.0 == request).unwrap().1;
+            assert!(time(wire) - time("0100") >= MIN_REQUEST_SPACING);
+        }
+    }
+
+    fn rx_script() -> Vec<Exchange> {
+        let mut script = vec![
+            exchange("ATZ", format!("ATZ\r{}\r>", monitor::RX)),
+            exchange("ATI", format!("ATI\r{}\r>", monitor::RX)),
+            exchange("ATM0", "ATM0\rOK\r>"),
+            exchange("ATE0", "ATE0\rOK\r>"),
+        ];
+        for command in ["ATL0", "ATS1", "ATH1", "ATTP2"] {
+            script.push(exchange(command, "OK\r>"));
+        }
+        script.push(exchange("ATDPN", "2\r>"));
+        script.push(exchange("ATMA", "48 6B 10 41 00 08 10 80 00 BB\r"));
+        script.push(exchange("", "STOPPED\r>"));
+        script
+    }
+
+    #[test]
+    fn input_monitor_has_no_vehicle_commands_and_preserves_arbitrary_split_records() {
+        let mut script = rx_script();
+        let mut expected = b"48 6B 10 41 00 08 10 80 00 BB\rSTOPPED\r>".to_vec();
+        if let Some(path) = std::env::var_os("WRAITH_LINK_RX_REPLAY") {
+            // Optional external native peer replay. It provides responses
+            // only. The expected command sequence stays fixed here.
+            let rows: Vec<Vec<u8>> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(rows.len(), script.len());
+            expected = rows[9..].concat();
+            for (exchange, row) in script.iter_mut().zip(rows) {
+                exchange.events = row.chunks(2).map(|b| Event::Bytes(b.to_vec())).collect();
+            }
+        }
+        let (transport, trace) = scripted(script);
+        let mut progress = vec![];
+        let end = monitor::receive(
+            transport,
+            scanned(),
+            monitor::RX,
+            2,
+            &AtomicBool::new(false),
+            |chunk| {
+                progress.push(chunk);
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(end.reason, monitor::End::Duration);
+        assert_eq!(end.vehicle_queries_sent, 0);
+        assert!(end.stop_confirmed && !end.hardware_verified);
+        assert_eq!(
+            end.chunks
+                .iter()
+                .flat_map(|c| c.bytes.clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert!(progress.iter().any(|c| !c.bytes.is_empty()));
+        assert!(end.elapsed_ms >= 2000 && end.elapsed_ms < 2300);
+        let locked = trace.lock().unwrap();
+        assert!(locked.closed);
+        assert_eq!(locked.commands.len(), 11);
+        assert!(locked.commands[..10]
+            .iter()
+            .all(|(s, _)| s.starts_with("AT")));
+        assert!(locked.commands[10].0.is_empty());
+    }
+
+    #[test]
+    fn monitor_cleanup_is_bounded_after_cancel_disconnect_or_missing_confirmation() {
+        for mode in 0..7 {
+            let mut script = rx_script();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let events = &mut script[9].events;
+            let expected = match mode {
+                0 => {
+                    events.push(Event::CancelOnRead(cancel.clone()));
+                    monitor::End::Cancelled
+                }
+                1 => {
+                    events.push(Event::Error(io::ErrorKind::BrokenPipe));
+                    monitor::End::Disconnected
+                }
+                2 => {
+                    events.push(Event::Bytes(b"BUFFER FULL\r>".to_vec()));
+                    monitor::End::ReceiverStopped
+                }
+                3 => {
+                    script[10].events.clear();
+                    monitor::End::Duration
+                }
+                4 => {
+                    script[10] = exchange("", "XSTOPPED\r>");
+                    monitor::End::Duration
+                }
+                5 => {
+                    events.push(Event::Bytes(vec![0; 512 * 1024]));
+                    monitor::End::Limit
+                }
+                _ => monitor::End::ConsumerClosed,
+            };
+            let (transport, trace) = scripted(script);
+            let end =
+                monitor::receive(transport, scanned(), monitor::RX, 3, &cancel, |_| mode != 6)
+                    .unwrap();
+            assert_eq!(end.reason, expected);
+            assert!(end.elapsed_ms < 5300);
+            assert_eq!(end.stop_confirmed, matches!(mode, 0 | 6));
+            assert_eq!(
+                trace.lock().unwrap().commands.len(),
+                if mode == 1 || mode == 2 { 10 } else { 11 }
+            );
+            if mode == 5 {
+                assert_eq!(end.before_stop_bytes, 512 * 1024);
+            }
+        }
+    }
+
+    #[test]
+    fn receiver_requires_exact_banners_and_no_automatic_protocol_or_source() {
+        let cancel = AtomicBool::new(false);
+        for config in [
+            config(),
+            ConnectionConfig {
+                baud_rate: 115200,
+                ..scanned()
+            },
+            ConnectionConfig {
+                protocol: ProtocolPreference::Auto,
+                ..scanned()
+            },
+            ConnectionConfig {
+                ecu_source: Some("10".into()),
+                ..scanned()
+            },
+        ] {
+            let (transport, trace) = scripted(vec![]);
+            assert!(
+                monitor::receive(transport, config, monitor::RX, 5, &cancel, |_| true).is_err()
+            );
+            assert!(trace.lock().unwrap().commands.is_empty());
+        }
+        for (who, seconds) in [
+            ("ELM327", 10),
+            ("ELM327-compatible WRAITH-Link SIM", 5),
+            (monitor::RX, 0),
+            (monitor::RX, 61),
+        ] {
+            assert!(monitor::validate(&scanned(), who, seconds).is_err());
+        }
+        for mismatch in [0, 1, 8] {
+            let mut script = rx_script();
+            script[mismatch].events = vec![Event::Bytes(if mismatch == 8 {
+                b"A2\r>".to_vec()
+            } else {
+                b"ELM327-compatible WRAITH-Link SIM\r>".to_vec()
+            })];
+            let (transport, trace) = scripted(script);
+            assert!(
+                monitor::receive(transport, scanned(), monitor::RX, 3, &cancel, |_| true).is_err()
+            );
+            assert!(trace.lock().unwrap().commands.len() <= 9);
+        }
+        let (transport, trace) = scripted(rx_script());
+        let checked = ElmSession::check_adapter(transport, scanned(), &cancel).unwrap();
+        assert_eq!(checked.adapter_identity, monitor::RX);
+        assert_eq!(trace.lock().unwrap().commands.len(), 2);
+        for id in [
+            monitor::RX,
+            "ELM327-compatible WRAITH-Link SIM",
+            "ELM327-compatible WRAITH-Link RX VBAT-SIM",
+            "ELM327-compatible WRAITH-Link SIM VBAT-SIM",
+        ] {
+            if id != monitor::RX {
+                assert!(monitor::validate(&scanned(), id, 5).is_err());
+                for index in [0, 1] {
+                    let mut script = rx_script();
+                    let command = ["ATZ", "ATI"][index];
+                    script[index] = exchange(command, format!("{id}\r>"));
+                    let (transport, trace) = scripted(script);
+                    assert!(monitor::receive(
+                        transport,
+                        scanned(),
+                        monitor::RX,
+                        3,
+                        &cancel,
+                        |_| true
+                    )
+                    .is_err());
+                    assert!(trace.lock().unwrap().commands.len() <= 2);
+                }
+            }
+            assert!(validate_vpw_check(&scanned(), id).is_err());
+            let mut script = rx_script();
+            script[0] = exchange("ATZ", format!("{id}\r>"));
+            script[1] = exchange("ATI", format!("{id}\r>"));
+            let (transport, trace) = scripted(script);
+            assert!(ElmSession::connect(transport, scanned()).is_err());
+            assert!(trace.lock().unwrap().commands.len() <= 2);
+        }
+    }
+    #[test]
+    fn bench_banners_never_enter_adapter_setup() {
+        for name in ["PULSE", "SCOPE", "FIXTURE", "BENCH", "PUMP"] {
+            let (transport, trace) = scripted(vec![exchange(
+                "ATZ",
+                format!("{name} READY 1 AB123456\r\n"),
+            )]);
+            let result = ElmSession::check_adapter(transport, scanned(), &AtomicBool::new(false));
+            assert!(result.unwrap_err().to_string().contains("WRAITH-Link"));
+            assert_eq!(trace.lock().unwrap().commands.len(), 1);
+        }
+    }
+
+    #[test]
+    fn one_vpw_request_captures_each_source_without_following_continuations() {
+        let first = vpw(0x10, 0, &[0x08, 0x10, 0x80, 1]);
+        let other = vpw(0x18, 0, &[0x80, 0, 0, 1]);
+        let (transport, trace) = scripted(initialization(
+            format!("{first}\r{other}"),
+            ProtocolPreference::J1850Vpw,
+            "2",
+        ));
+        let check =
+            ElmSession::vpw_check(transport, scanned(), "ELM327 v1.5", &AtomicBool::new(false))
+                .unwrap();
+        assert!(!check.hardware_verified);
+        assert_eq!(check.replies.len(), 2);
+        assert_eq!(check.replies[0].frame, first);
+        assert_eq!(check.replies[0].source, "10");
+        assert_eq!(check.replies[0].supported_pids, [5, 12, 17, 32]);
+        assert_eq!(check.replies[1].frame, other);
+        assert_eq!(check.replies[1].supported_pids, [1, 32]);
+        let trace = trace.lock().unwrap();
+        assert!(trace.closed);
+        assert_eq!(
+            trace
+                .commands
+                .iter()
+                .map(|c| c.0.as_str())
+                .collect::<Vec<_>>(),
+            ["ATZ", "ATI", "ATM0", "ATE0", "ATL0", "ATS1", "ATH1", "ATTP2", "0100", "ATDPN"]
+        );
+    }
+
+    #[test]
+    fn one_request_fails_closed_on_echo_bad_reply_timeout_or_changed_identity() {
+        for (reply, protocol, expected) in [
+            ("68 6A F1 01 00 17", "2", "malformed_response"),
+            ("48 6B 10 41 00 08 10 80 00 BA", "2", "checksum_mismatch"),
+            ("48 6B 10 41 00 08 10 80 00 BB", "6", "protocol_mismatch"),
+            (
+                "48 6B 10 41 00 08 10 80 00 BB\rBUFFER FULL",
+                "2",
+                "adapter_status",
+            ),
+            ("NO DATA", "2", "no_data"),
+            ("STOPPED", "2", "adapter_status"),
+        ] {
+            let (transport, trace) = scripted(initialization(
+                reply.to_owned(),
+                ProtocolPreference::J1850Vpw,
+                protocol,
+            ));
+            let err =
+                ElmSession::vpw_check(transport, scanned(), "ELM327 v1.5", &AtomicBool::new(false))
+                    .unwrap_err();
+            assert_eq!(err.code(), expected, "{reply}");
+            let trace = trace.lock().unwrap();
+            assert!(trace.closed);
+            assert_eq!(
+                trace
+                    .commands
+                    .iter()
+                    .filter(|c| !c.0.starts_with("AT"))
+                    .count(),
+                1
+            );
+        }
+        let (transport, trace) = scripted(basic_script());
+        let err =
+            ElmSession::vpw_check(transport, scanned(), "ELM327 v2.3", &AtomicBool::new(false))
+                .unwrap_err();
+        assert_eq!(err.code(), "adapter_changed");
+        assert_eq!(trace.lock().unwrap().commands.len(), 2);
+        let mut script = basic_script();
+        script[8].events.clear();
+        let (transport, trace) = scripted(script);
+        let err =
+            ElmSession::vpw_check(transport, scanned(), "ELM327 v1.5", &AtomicBool::new(false))
+                .unwrap_err();
+        assert_eq!(err.code(), "adapter_timeout");
+        assert_eq!(trace.lock().unwrap().commands.len(), 9);
+    }
+
+    #[test]
+    fn one_request_rejects_wrong_configuration_before_any_writes() {
+        for c in [
+            config(),
+            ConnectionConfig {
+                protocol: ProtocolPreference::Auto,
+                ..scanned()
+            },
+            ConnectionConfig {
+                ecu_source: Some("10".into()),
+                ..scanned()
+            },
+        ] {
+            let (transport, trace) = scripted(vec![]);
+            assert!(
+                ElmSession::vpw_check(transport, c, "ELM327 v1.5", &AtomicBool::new(false))
+                    .is_err()
+            );
+            assert!(trace.lock().unwrap().commands.is_empty());
+        }
+        assert!(validate_vpw_check(&scanned(), "OK").is_err());
+    }
+
+    #[test]
+    fn rev_c_status_closes_identification_before_any_vehicle_query() {
+        for (command, line) in [
+            ("ATZ", "LISTEN READY 1 0\n"),
+            ("ATZ", "startup\r\nLISTEN TICK 233 0 0 0\n"),
+            ("ATI", "LISTEN TICK 39572 82 3 0\r\n"),
+            ("ATI", "LISTEN READY 1 3999>"),
+        ] {
+            let mut script = Vec::new();
+            if command == "ATI" {
+                script.push(exchange("ATZ", "ELM327 v1.5\r>"));
+            }
+            script.push(Exchange {
+                command: command.into(),
+                events: line.bytes().map(|b| Event::Bytes(vec![b])).collect(),
+            });
+            let (transport, trace) = scripted(script);
+            let error = ElmSession::connect(transport, config()).err().unwrap();
+            assert_eq!(error.code(), "passive_listener");
+            assert_eq!(error.adapter_command(), Some(command));
+            assert!(!error.to_string().contains("39572"));
+            let trace = trace.lock().unwrap();
+            assert!(trace.closed);
+            assert_eq!(trace.commands.len(), if command == "ATZ" { 1 } else { 2 });
+        }
+    }
+
+    #[test]
+    fn truncated_and_unrelated_text_cannot_identify_a_passive_listener() {
+        for line in [
+            "LISTEN TICK 233 0 0 0",
+            "LISTEN TICK 1 0 0\n",
+            "LISTEN TICK 0 0 0 0\n",
+            "LISTEN TICK 1 1 1001 0\n",
+            "LISTEN TICK 1 4294967296 0 0\n",
+            "LISTEN TICK 1 0 0 +2\n",
+            "LISTEN TICK 1 0 0 0 junk\n",
+            "ELM LISTEN TICK 1 0 0 0\n",
+            "LISTEN READY 2 0\n",
+            "LISTEN READY 1 10000\n",
+        ] {
+            let (transport, _) = scripted(vec![exchange("ATZ", line)]);
+            let error = ElmSession::connect(transport, config()).err().unwrap();
+            assert_eq!(error.code(), "adapter_timeout", "{line:?}");
+        }
     }
 
     #[test]

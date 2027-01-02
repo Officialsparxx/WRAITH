@@ -405,6 +405,11 @@ pub(crate) fn vpw_frame(tokens: &[&str]) -> Result<EcuResponse, ParseError> {
             "Expected VPW emissions header 48 6B".into(),
         ));
     }
+    if frame[2] == 0xF1 {
+        return Err(ParseError::UnsupportedFrame(
+            "The tester address is not an ECU responder".into(),
+        ));
+    }
     let crc_index = frame.len() - 1;
     let expected = j1850_crc(&frame[..crc_index]);
     if frame[crc_index] != expected {

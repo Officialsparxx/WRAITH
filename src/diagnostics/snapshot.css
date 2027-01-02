@@ -1,0 +1,358 @@
+.snapshot-box {
+  min-width: 0;
+  container-type: inline-size;
+  scroll-margin-top: 12px;
+}
+.snapshot-box .snap-controls {
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.snapshot-box .snap-controls .diag-field {
+  min-width: min(100%, 165px);
+  max-width: 100%;
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.snap-controls select {
+  width: auto;
+  max-width: 100%;
+}
+.snap-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  margin-top: 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+.snap-result > p,
+.snap-result .button-row {
+  margin: 0;
+}
+.snap-result .snap-warn,
+.snap-result[data-origin='synthetic'] .snap-origin,
+.snap-result li[data-status='incomplete'] b {
+  color: var(--warn);
+}
+.snap-flex,
+.snap-summary,
+.snap-tabs,
+.snap-caption span,
+.snap-pair .snap-flex span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.snap-flex,
+.snap-summary {
+  justify-content: space-between;
+}
+.snap-summary {
+  padding: 16px 18px;
+  gap: 14px;
+  border-radius: var(--blade-sm);
+  border: 1px solid var(--seam-3);
+  background: linear-gradient(118deg, var(--hull-3), var(--hull-1));
+}
+.snap-summary h3 {
+  font: 600 24px var(--font-display);
+  color: var(--text);
+  margin: 3px 0;
+}
+.snap-summary p {
+  font-size: 12px;
+}
+.snap-origin {
+  font-size: 12px;
+  color: var(--core);
+  letter-spacing: 0.03em;
+}
+.snap-ruler {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.snap-ruler span {
+  padding: 5px 3px 7px;
+  font: 12px var(--font-mono);
+  color: var(--text-3);
+  background: var(--hull-0);
+  border-radius: 4px 4px 1px 1px;
+  border-bottom: 3px solid var(--seam-3);
+}
+.snap-ruler span[data-present='true'] {
+  color: var(--text);
+  border-color: var(--ok);
+}
+.snap-metrics {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.snap-metrics > div {
+  padding: 12px 15px;
+  border-left: 2px solid var(--plasma-2);
+  background: var(--hull-2);
+  border-radius: 2px 7px 7px 2px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+}
+.snap-metrics b {
+  color: var(--text);
+  font: 600 26px var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+.snap-metrics div div {
+  color: var(--core);
+  font-size: 14px;
+}
+.snap-readiness,
+.snap-info {
+  border: 1px solid var(--seam-2);
+  border-radius: 9px;
+  padding: 13px 15px;
+}
+.snap-info,
+.snap-caption {
+  font-size: 12px;
+}
+.snap-readiness strong {
+  font: 600 16px var(--font-display);
+  color: var(--text);
+}
+.snap-readiness p {
+  margin-top: 6px;
+}
+.snap-readiness ul {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 6px 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(225px, 100%), 1fr));
+}
+.snap-readiness li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--seam);
+  padding: 4px 0;
+  font-size: 12px;
+}
+.snap-readiness li b {
+  font-weight: 500;
+  color: var(--ok);
+}
+.snap-readiness li[data-status='unsupported'] b {
+  color: var(--text-3);
+}
+.snap-tabs {
+  gap: 3px;
+}
+.snap-tabs button {
+  padding: 6px 10px;
+  font: 500 13px var(--font-body);
+  color: var(--text-2);
+  background: transparent;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.snap-tabs button:hover {
+  color: var(--text);
+  background: var(--hull-2);
+}
+.snap-tabs button[aria-pressed='true'] {
+  background: var(--hull-3);
+  border-color: var(--seam-3);
+  color: var(--core);
+}
+.snap-list {
+  overflow: hidden;
+  border: 1px solid var(--seam-2);
+  border-radius: 10px;
+}
+.snap-line + .snap-line {
+  border-top: 1px solid var(--seam);
+}
+.snap-row {
+  display: grid;
+  gap: 10px;
+  align-items: center;
+  grid-template-columns: 27px minmax(0, 1fr) minmax(0, 0.8fr) 86px 15px;
+  padding: 11px 14px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  line-height: 1.4;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+}
+.snap-row:disabled {
+  cursor: default;
+  color: var(--text-3);
+  opacity: 1;
+}
+.snap-row:enabled:hover,
+.snap-row[aria-expanded='true'] {
+  background: var(--hull-3);
+}
+.snap-row:focus-visible {
+  outline-offset: -3px;
+}
+.snap-row code {
+  font: 600 13px var(--font-mono);
+  color: var(--plasma-2);
+}
+.snap-row[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.snap-time,
+.snap-value {
+  text-align: right;
+}
+.snap-time {
+  font: 12px var(--font-mono);
+  color: var(--text-3);
+}
+.snap-row:enabled .snap-value {
+  color: var(--core);
+}
+.snap-row small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.snap-value b {
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--text);
+}
+.snap-pair {
+  padding: 15px 20px;
+  background: var(--hull-0);
+  border-block: 1px solid var(--seam-2);
+  display: grid;
+  gap: 9px;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.snap-pair .snap-flex span {
+  color: var(--ok);
+}
+.snap-pair .snap-flex strong {
+  color: var(--text);
+}
+.snap-wire {
+  display: grid;
+  grid-template-columns: 67px minmax(0, 1fr);
+  gap: 5px;
+}
+.snap-wire code {
+  color: var(--core);
+  font: 13px var(--font-mono);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.snap-pair dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin: 0;
+  padding: 6px 0;
+}
+.snap-pair dd {
+  margin: 0;
+  color: var(--text);
+  font: 14px var(--font-mono);
+}
+@container (max-width:720px) {
+  .snap-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .snap-metrics > div {
+    padding: 9px 11px;
+  }
+  .snap-row {
+    grid-template-columns: 20px minmax(0, 1fr) minmax(0, 0.8fr) 14px;
+    padding: 10px;
+    gap: 6px;
+  }
+  .snap-time {
+    display: none;
+  }
+  .snap-tabs button {
+    padding: 6px 8px;
+  }
+  .snap-summary {
+    padding: 13px;
+  }
+  .snap-pair {
+    padding: 12px;
+  }
+}
+@container (max-width:450px) {
+  .snap-row {
+    grid-template-columns: 24px minmax(0, 1fr) 15px;
+    gap: 4px;
+  }
+  .snap-row .snap-value {
+    grid-column: 2/3;
+    text-align: left;
+  }
+  .snap-row svg {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+  .snap-summary h3 {
+    font-size: 20px;
+  }
+  .snap-metrics b {
+    font-size: 23px;
+  }
+  .snap-ruler {
+    gap: 3px;
+  }
+  .snap-ruler span {
+    padding-inline: 2px;
+  }
+  .snap-result {
+    gap: 11px;
+  }
+  .snap-controls select {
+    flex: 1;
+    min-width: 150px;
+  }
+}
+@media print {
+  .snapshot-box .snap-controls,
+  .snap-toolbar,
+  .snap-caption,
+  .snap-result .button-row,
+  .snap-row svg {
+    display: none;
+  }
+  .snap-line,
+  .snap-summary,
+  .snap-readiness {
+    break-inside: avoid;
+  }
+}
+.snap-wire .code-slot {
+  display: contents;
+}

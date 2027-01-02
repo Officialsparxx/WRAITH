@@ -31,6 +31,14 @@ export interface AdapterCheck {
   hardwareVerified: false;
   notes: string[];
 }
+export interface VpwCheck {
+  port: string;
+  baudRate: number;
+  adapterIdentity: string;
+  latencyMs: number;
+  hardwareVerified: false;
+  replies: { source: string; frame: string; supportedPids: number[] }[];
+}
 export interface Discovery {
   port: string;
   baudRate: number;

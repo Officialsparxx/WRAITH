@@ -46,6 +46,12 @@ describe('diagnostics configuration', () => {
     expect(JSON.stringify(report)).not.toMatch(/secret-serial|COM_TEST/);
     expect(report.hardwareVerified).toBe(false);
   });
+  it('distinguishes passive listener output from a missing ELM identity', () => {
+    for (const command of ['ATZ', 'ATI']) {
+      expect(suggestedCheck('passive_listener', command)).toContain('Review WRAITH-Link capture');
+      expect(suggestedCheck('adapter_timeout', command)).toContain('serial rate');
+    }
+  });
   it('uses only recognized adapter alerts and keeps fault-specific advice distinct', () => {
     const busy = setupReport(
       {
@@ -88,7 +94,11 @@ describe('diagnostics configuration', () => {
     expect(connectionProblem(connection)).toBeNull();
     for (const baudRate of [0, NaN, 1.5, 1199, 2000001])
       expect(connectionProblem({ ...connection, baudRate })).toBeTruthy();
-    expect(signals).toHaveLength(12);
+    expect(signals).toHaveLength(75);
+    const many = signals.slice(0, 13).map(({ pid }) => pid);
+    const full = { ...header.connection, supportedPids: many };
+    expect(logProblem({ ...defaultConfig, pids: many }, full)).toContain('12 channels');
+    expect(logProblem({ ...defaultConfig, pids: many.slice(0, 12) }, full)).toBeNull();
     expect(initialPids(header.connection)).toEqual([12, 5]);
     expect(initialPids({ ...header.connection, supportedPids: [0, 32, 64, 66] })).toEqual([66]);
     expect(logProblem(defaultConfig, header.connection)).toBeNull();
