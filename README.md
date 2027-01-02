@@ -1,16 +1,30 @@
 # WRAITH
 
-WRAITH is an open-source workbench for exploring engine calibration maps and reviewing vehicle diagnostics. Edit a synthetic map in a grid, inspect its 3D surface, or replay a diagnostic session without connecting a car.
+WRAITH is an open-source workbench for vehicle diagnostics and offline calibration editing. Trace a sensor reading back to its raw bytes, compare saved snapshots, or edit a synthetic calibration map and inspect its 3D surface.
 
-**January 2, 2027 · First Riviera reads verified.** In two supervised, parked sessions, WRAITH-Link Rev C recorded a separate J1850 VPW response to one Mode 01 discovery request, then a positive reply for each of the 17 advertised channels. WRAITH verified the files offline. The engine was off. This establishes a working request and response path for those operations on the 1997 supercharged 3.8 L Buick Riviera. Independent ELM testing, loaded connector measurements, controller identification and programming remain separate work.
+## Verified on a 1997 Buick Riviera
 
-Start with the [next-visit guide](docs/next-visit.md). The portable package includes **WRAITH-Diagnostics.html** for private, offline review of Rev C logs, ELM exchanges and VPW messages. **One request · 01 00** can compare a saved result to its digital SEND and LISTEN traces. Open **Mode 01 snapshot** for one ordered set of readings or **Mode 03 · stored codes** for a separate code frame. See [the file readers](docs/link-readers.md) and [evidence and limits](docs/diagnostic-evidence.md). Run `npm run build:field` to create the same file in `artifacts/` from source.
+**The Riviera answered all 17 requests in the Mode 01 snapshot.** We tested the supercharged 3.8 L model on January 2, 2027, with the car parked, ignition on and engine off.
 
-![WRAITH showing a synthetic volumetric efficiency table and its 3D surface](docs/editor.png)
+[WRAITH-Link Rev C](https://github.com/Officialsparxx/WRAITH-Link) first sent `01 00` over SAE J1850 VPW to ask which parameters the car supported. The reply listed 17 parameter IDs (PIDs). In a separate run, Link requested each PID once and recorded both sides of the exchange.
 
-## Try the browser preview
+WRAITH matched each recorded reply to its request, checked the source address and timing, and verified **all 34 snapshot frame checksums** offline. The readings included engine speed, coolant temperature, throttle position, fuel trims and emissions readiness.
 
-With Git, Node.js 24 and npm installed, run these commands. The browser preview uses bundled sample data and needs no Rust toolchain or adapter.
+[How we verified the replies](docs/diagnostic-evidence.md) · [Supported features](docs/compatibility.md) · [Review Link recordings](docs/link-readers.md)
+
+## Try a diagnostic snapshot
+
+Open **WRAITH-Diagnostics.html** in the [Windows package](docs/start-here.md). To build the same offline viewer from a local checkout, run `npm ci` and `npm run build:field` with Node.js 24, then open `artifacts/WRAITH-Diagnostics.html`. No adapter is required.
+
+1. In **Mode 01 snapshot**, select **All 17 pairs** and click **Try snapshot**. Expand a reading to see the request, reply and timing.
+2. Switch to **Partial · 3 pairs** and click **Try snapshot** again. Engine speed still shows 0 RPM. The 14 unrecorded items are marked **Missing**.
+3. To review your own recording, choose **Open snapshot** and select a saved `.snapshot.tsv`. The bundled examples are synthetic. Your original recordings stay local.
+
+For the initial discovery request, open **One request · 01 00** and select the `.probe.txt` result and matching `.probe.log` to inspect the SEND and LISTEN traces. The [recording guide](docs/recording-review.md) covers side-by-side comparisons and detailed signal review.
+
+## Run the workbench in a browser
+
+With Git, Node.js 24 and npm installed, run these commands. The browser app uses bundled sample data and needs no Rust toolchain or adapter.
 
 ```sh
 git clone https://github.com/Officialsparxx/WRAITH.git
@@ -28,17 +42,24 @@ Open [127.0.0.1:1420](http://127.0.0.1:1420/). Changes stay in memory until you 
 
 The browser has no serial access. Use the [desktop app](#desktop-and-cli-development) to reopen diagnostic logs, review saved reports or verify files on disk.
 
+![WRAITH showing a synthetic volumetric efficiency table and its 3D surface](docs/editor.png)
+
 ## Vehicle scope
 
-The Link controller owns its own port. WRAITH can open its saved evidence without any serial connection. The Windows and HTML viewers never initiate a Link request. Changing records, trying an example or opening a file cannot authorize transmission. Live diagnostic operations remain experimental and read-only. WRAITH cannot change a controller setting, clear a fault, command an actuator or acquire, write or restore ECU firmware.
+| Workflow | What works today |
+| --- | --- |
+| **WRAITH-Link recordings** | Link controls the adapter and records each exchange. WRAITH opens the files without touching the serial port. Discovery and the full Mode 01 snapshot were verified on the Riviera. |
+| **Stored codes** | Mode 01 reports a fault count. **Mode 03 · stored codes** decodes up to three slots in a separate reply. We tested that reader with synthetic replies only. |
+| **Passive monitoring** | The desktop can monitor an identified WRAITH-Link RX receiver. It listens without sending a vehicle request. |
+| **Separate ELM-compatible adapter** | The desktop and CLI support J1850 VPW and single-frame ISO 15765-4 CAN, with 75 numeric fields and up to 12 channels per log. This path still needs an on-car test. |
+| **Calibration** | Edit synthetic maps, compare revisions and inspect a binary with a matching table definition offline. ECU image acquisition, programming and recovery are outside the current feature set. |
 
-The desktop and CLI open only an explicitly selected serial port. The dedicated WRAITH-Link RX monitor receives without requesting data. A separate ELM-compatible interface can transmit read requests. Mode 01 supports 75 numeric fields on SAE J1850 VPW and supported single-frame ISO 15765-4 CAN, with up to 12 channels per log. VPW adds a single-request first check, 18 other data fields, frame 00 freeze data and pending codes. Readiness, confirmed emissions codes and optional calibration ID checks remain separate. Review [evidence and limits](docs/diagnostic-evidence.md) before interpreting data.
+Live diagnostics are read-only and require an explicitly selected port. WRAITH cannot clear faults, actuate components or change a controller setting. The [next-visit guide](docs/next-visit.md) separates Link recording from direct ELM checks. The [diagnostic guide](docs/obd.md) covers 18 additional VPW fields, freeze frames, pending codes and calibration IDs.
 
-[HP Tuners lists the 1997–1999 Riviera 3.8](https://www.hptuners.com/vehicles/gm-tuning/). The diagnostic connector can carry controller-specific programming. An inexpensive cable with a working diagnostics session still needs independent evidence for each programming operation.
+The next steps toward tuning include repeatable reads, exact controller identification, a verified stock image and a demonstrated recovery procedure. See the [programming prerequisites](docs/diagnostic-evidence.md#progression-toward-writes).
 
 - [First stationary session and cable checks](docs/first-session.md)
 - [Windows USB troubleshooting and adapter checks](docs/first-session.md#diagnose-a-windows-usb-connection)
-- [Compatibility and protocol limits](docs/compatibility.md) and [diagnostic guide](docs/obd.md)
 - [Riviera image acquisition research](docs/riviera-backup-research.md), [offline backup integrity](docs/backup.md) and [table definitions](docs/table-definitions.md)
 - [ESP32 companion research](docs/esp32-adapter-research.md) and [dyno versus closed-course planning](docs/test-sessions.md)
 
@@ -46,7 +67,7 @@ The desktop and CLI open only an explicitly selected serial port. The dedicated 
 
 Rust handles the vehicle protocol, validation and command interface. The desktop combines Tauri, React, TypeScript and Three.js.
 
-For the CLI, install stable Rust with Cargo. The workspace declares 1.90 as its minimum. Use current stable Rust for the locked dependency set. For the desktop, also install Node.js 24, npm and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/), including Visual Studio C++ Build Tools and WebView2 on Windows. Stop the browser preview first to free port 1420.
+For the CLI, install stable Rust with Cargo. The workspace declares 1.90 as its minimum. Use current stable Rust for the locked dependency set. For the desktop, also install Node.js 24, npm and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/), including Visual Studio C++ Build Tools and WebView2 on Windows. Stop the browser development server first to free port 1420.
 
 ```powershell
 npm ci
@@ -55,7 +76,7 @@ npm run tauri dev
 
 Desktop project, adapter check, discovery, emissions and diagnostic log saves use fresh files under `Downloads/WRAITH` by default. Rust validates, syncs and reads back these exports. To choose an existing parent directory at process launch set `WRAITH_EXPORT_DIR` to an absolute local path. WRAITH creates its own subfolder. Other downloads, including summaries, issue reports, CSV and manifests, follow the WebView download flow. Verify they finished.
 
-### Build the Windows portable preview
+### Build the portable Windows app
 
 To build a local portable x64 Windows folder and ZIP, use the MSVC Rust toolchain and Python 3.11 or newer. Packaging uses the Python standard library.
 
