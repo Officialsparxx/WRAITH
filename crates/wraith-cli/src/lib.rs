@@ -20,7 +20,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 // A 4 MiB firmware image represented as decimal JSON bytes needs up to 16 MiB.
 pub const MAX_REQUEST_BYTES: usize = 20 * 1024 * 1024;
 pub use wraith_core::proposal::MAX_PATCH_CHANGES;
-pub const COMMANDS: [&str; 32] = [
+pub const COMMANDS: &[&str] = &[
     "schema",
     "capabilities",
     "project.create_demo",
@@ -40,6 +40,9 @@ pub const COMMANDS: [&str; 32] = [
     "obd.adapter",
     "obd.replay",
     "obd.review",
+    "obd.vpw_check",
+    "obd.link_monitor",
+    "obd.vpw_detail",
     "obd.probe",
     "obd.calibration_ids",
     "obd.replay_ids",
@@ -535,6 +538,9 @@ fn dispatch(command: &str, input: &RawValue, cancel: &AtomicBool) -> Result<Valu
         | "obd.adapter"
         | "obd.replay"
         | "obd.review"
+        | "obd.vpw_check"
+        | "obd.link_monitor"
+        | "obd.vpw_detail"
         | "obd.probe"
         | "obd.read"
         | "obd.log"
@@ -833,7 +839,7 @@ mod tests {
                 .iter()
                 .filter(|item| item["unit"] != "bitmap")
                 .count(),
-            12
+            75
         );
     }
 

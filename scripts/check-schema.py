@@ -190,6 +190,24 @@ example("adapters.list")
 assert not requests.is_valid({"protocolVersion": 1, "command": "obd.adapter",
                               "args": {"connection": {**connection, "expectedPortFingerprint": "bad"}}})
 example("obd.adapter", {"connection": connection})
+once = {"connection": {"port": "MOCK", "expectedPortFingerprint": "a" * 64, "protocol": "j1850-vpw"},
+        "expectedAdapterIdentity": "ELM327 v2.3"}
+example("obd.vpw_check", once)
+rx = {**once, "expectedAdapterIdentity": "ELM327-compatible WRAITH-Link RX", "seconds": 30}
+example("obd.link_monitor", rx)
+for bad in ({"seconds": 0}, {"seconds": 61}, {"expectedAdapterIdentity": "ELM327-compatible WRAITH-Link SIM"},
+            {"connection": {**rx["connection"], "baudRate": 115200}}):
+    assert not requests.is_valid({"protocolVersion": 1, "command": "obd.link_monitor", "args": {**rx, **bad}})
+for detail in ({"kind": "current", "pid": 12}, {"kind": "pending"}, {"kind": "freeze-index"},
+               {"kind": "freeze-value", "pid": 12, "trigger": 768}):
+    example("obd.vpw_detail", {**selected, "request": detail})
+for bad in ({"kind": "pending", "data": "00"}, {"kind": "current", "pid": 32}, {"kind": "write"},
+            {"kind": "freeze-value", "pid": 2, "trigger": 768}, {"kind": "freeze-value", "pid": 12, "trigger": 0}):
+    assert not requests.is_valid({"protocolVersion": 1, "command": "obd.vpw_detail",
+                                  "args": {**selected, "request": bad}})
+for invalid in ({"protocol": "auto"}, {"expectedPortFingerprint": None}, {"ecuSource": "10"}):
+    assert not requests.is_valid({"protocolVersion": 1, "command": "obd.vpw_check",
+                                  "args": {**once, "connection": {**once["connection"], **invalid}}})
 example("obd.probe", {"connection": connection, "expectedAdapterIdentity": discovery["adapterIdentity"]})
 example("obd.status", selected)
 example("obd.calibration_ids", selected)
@@ -200,7 +218,7 @@ assert not requests.is_valid({"protocolVersion": 1, "command": "obd.replay", "ar
 assert not requests.is_valid({"protocolVersion": 1, "command": "obd.read", "args": {**selected, "pids": [12, 12]}})
 assert seen == set(effects), seen ^ set(effects)
 assert {name for name, action in effects.items() if action != "none"} == {
-    "adapters.list", "obd.adapter", "obd.probe", "obd.status", "obd.calibration_ids", "obd.log", "obd.read",
+    "adapters.list", "obd.adapter", "obd.vpw_check", "obd.link_monitor", "obd.vpw_detail", "obd.probe", "obd.status", "obd.calibration_ids", "obd.log", "obd.read",
 }
 invalid = {"protocolVersion": 1, "command": "obd.replay", "args": {"scenario": "bogus"}}
 assert not requests.is_valid(invalid)

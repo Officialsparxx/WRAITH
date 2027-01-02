@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { decodeScalar } from '../src/diagnostics/vpw.ts';
 import { createDemoProject, parseProject, serializeProject, updateCell } from '../src/domain.ts';
 
 const executable = resolve(
@@ -111,6 +112,65 @@ assert.equal(diff.changedBytes, 1);
 assert.deepEqual(diff.ranges, [{ fileOffset: 1, endOffsetExclusive: 2 }]);
 assert.equal(diff.writeSupported, false);
 request('firmware.compare', { baselineHex: '00010203FF', candidateHex: '0x23' }, 'invalid_args');
+// Pass every browser-computed reading through Rust's independent raw-payload
+// review. These are generated examples, distinct from supported hardware.
+const channels = request('obd.catalog').filter((item) => item.unit !== 'bitmap');
+assert.equal(channels.length, 75);
+const template = request('obd.replay', {
+  scenario: 'vpw',
+  config: { pids: [12], cycles: 1, intervalMs: 1000, maxDurationMs: 60000 },
+});
+const patterns = [
+  [0, 0, 0, 0],
+  [255, 255, 255, 255],
+  [128, 0, 63, 255],
+  [17, 129, 233, 0],
+];
+for (let start = 0; start < channels.length; start += 12) {
+  const group = channels.slice(start, start + 12);
+  const { header, summary } = structuredClone(template);
+  header.activePids = group.map((item) => item.pid);
+  header.config.pids = header.activePids;
+  header.config.cycles = patterns.length;
+  header.connection.supportedPids = Array.from({ length: 96 }, (_, i) => i + 1);
+  header.connection.rawSupportPayloads = [0, 32, 64].map((base) => [65, base, 255, 255, 255, 255]);
+  const observations = patterns.flatMap((pattern, index) =>
+    group.map(({ pid, name, unit, dataBytes }, i) => {
+      const raw = pattern.slice(0, dataBytes);
+      const reading = decodeScalar(pid, raw);
+      assert.equal(reading.name, name);
+      assert.equal(reading.unit, unit);
+      const seq = index * group.length + i + 1;
+      const elapsedMs = seq * 150;
+      const receivedAtUnixMs = header.startedAtUnixMs + elapsedMs;
+      return {
+        ...template.observations[0],
+        seq,
+        cycle: index + 1,
+        pid,
+        name,
+        unit,
+        elapsedMs,
+        pollDurationMs: 125,
+        responseLatencyMs: 25,
+        receivedAtUnixMs,
+        requestedAtUnixMs: receivedAtUnixMs - 125,
+        rawPayload: [65, pid, ...raw],
+        value: reading.value,
+      };
+    }),
+  );
+  summary.completedCycles = patterns.length;
+  summary.observations = observations.length;
+  summary.elapsedMs = observations.at(-1).elapsedMs;
+  summary.endedAtUnixMs = observations.at(-1).receivedAtUnixMs;
+  const result = request('obd.review', { text: JSON.stringify({ header, observations, summary }) });
+  assert.equal(result.validObservations, observations.length);
+  assert.equal(result.channels.length, group.length);
+}
+console.log(
+  'PASS all 75 measurement channels verified across Rust and TypeScript with 300 synthetic readings.',
+);
 const maxLog = request('obd.replay', {
   scenario: 'can',
   config: {

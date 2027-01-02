@@ -6,6 +6,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { resolve, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
@@ -24,7 +25,47 @@ const root = await mkdtemp(join(tmpdir(), 'wraith-check-'));
 const userData = join(root, 'webview');
 const downloads = join(root, 'downloads');
 await mkdir(downloads);
-const app = spawn(desktop, [], {
+const reviewOnly = process.env.WRAITH_TEST_REVIEW_ONLY;
+const syntheticFile = join(root, 'synthetic one request.probe.txt');
+const codesMode = reviewOnly?.startsWith('codes');
+const snapshotMode = reviewOnly?.startsWith('snapshot');
+const codesFile = join(root, 'synthetic saved.codes.tsv');
+const codes = JSON.parse(await readFile('src/diagnostics/synthetic-codes.json', 'utf8'));
+await writeFile(
+  codesFile,
+  reviewOnly === 'codes-bad' ? codes.one.replace('007A', '007B') : codes.three,
+);
+const sample = JSON.parse(await readFile('src/diagnostics/synthetic-snapshots.json', 'utf8'));
+const samplePath = join(root, 'synthetic practice.snapshot.tsv');
+const corruptSnapshot = reviewOnly === 'snapshot-bad';
+const content = corruptSnapshot
+  ? sample.all.replace('000053', '000052')
+  : reviewOnly === 'snapshot-prefix'
+    ? sample.short
+    : sample.status;
+await writeFile(samplePath, content);
+const launchFile = codesMode
+  ? codesFile
+  : snapshotMode
+    ? samplePath
+    : reviewOnly === 'desk'
+      ? process.env.WRAITH_DESK_FIXTURE
+      : syntheticFile;
+if (reviewOnly === 'desk' && !launchFile?.endsWith('.fixture.txt'))
+  throw new Error('Choose the detached fixture sample.');
+const testResult =
+  'PROBE READY 1 1234ABCD 0\r\nPROBE RESULT 1 1234ABCD 2 25 50 4750 82 5031 0 0 1 486B10410008108000BB\r\n';
+if (reviewOnly === 'valid') await writeFile(syntheticFile, testResult);
+if (reviewOnly === 'invalid') await writeFile(syntheticFile, 'X'.repeat(513));
+const options = codesMode
+  ? ['--review-codes', launchFile]
+  : snapshotMode
+    ? ['--review-snapshot', launchFile]
+    : reviewOnly
+      ? ['--review-pid00', launchFile]
+      : [];
+if (reviewOnly === 'snapshot-extra') options.push(launchFile);
+const app = spawn(desktop, options, {
   windowsHide: true,
   stdio: ['ignore', 'pipe', 'pipe'],
   env: {
@@ -104,12 +145,258 @@ async function attach() {
 
 async function main() {
   await attach();
+  if (codesMode) {
+    await expect(page.getByRole('heading', { name: 'Stored code fragment' })).toBeVisible({
+      timeout: 20000,
+    });
+    await expect(page.getByRole('navigation')).toHaveCount(0);
+    await expect(button('Scan for adapters')).toHaveCount(0);
+    await expect(button('Send 01 00 once')).toHaveCount(0);
+    await expect(page.locator('#pid00, #snapshot')).toHaveCount(0);
+    const blocked = await page.evaluate(async () => {
+      try {
+        await window.__TAURI_INTERNALS__.invoke('get_session_plan', { mode: 'read' });
+        return false;
+      } catch (e) {
+        return /not found/i.test(String(e));
+      }
+    });
+    assert.equal(blocked, true);
+    const panel = page.locator('#codes');
+    if (reviewOnly === 'codes-bad') {
+      await expect(panel.getByRole('alert')).toContainText('invalid checksum');
+      await expect(panel.locator('.snap-result')).toHaveCount(0);
+    } else {
+      await expect(panel).toContainText('Synthetic codes · no vehicle');
+      await expect(panel).toContainText('C0002 · B255A · P0026');
+      await expect(panel).toContainText('48 6B 10 43 40 02 A5 5A 00 26 26');
+      await picture('codes-review-only');
+      await button('Private code JSON').click();
+      const json = join(downloads, 'wraith-synthetic-codes-fragment-private.json');
+      await expect
+        .poll(async () => await readFile(json, 'utf8').catch(() => ''), { timeout: 10000 })
+        .toContain('completeListVerified');
+      const report = JSON.parse(await readFile(json, 'utf8'));
+      assert.equal(report.hardwareVerified, false);
+      assert.equal(report.completeListVerified, false);
+      assert.deepEqual(report.codes, ['C0002', 'B255A', 'P0026']);
+      for (const [key, names] of [
+        ['empty', []],
+        ['one', ['P0300']],
+        ['two', ['P1234', 'U0123']],
+        ['three', ['C0002', 'B255A', 'P0026']],
+      ]) {
+        await page.getByLabel('Mode 03 TSV file').setInputFiles({
+          name: 'renamed.codes.tsv',
+          mimeType: 'text/plain',
+          buffer: Buffer.from(codes[key]),
+        });
+        await expect(panel.getByRole('status')).toContainText(
+          names.length ? names.join(' · ') : 'Padding only',
+        );
+        await expect(panel).toContainText('Synthetic codes · no vehicle');
+      }
+    }
+    assert.deepEqual(failures, []);
+    console.log('PASS isolated Mode 03 launch · ' + reviewOnly + ' · main IPC absent');
+    return;
+  }
+  if (snapshotMode) {
+    await expect(page.getByRole('heading', { name: 'Riviera readings' })).toBeVisible({
+      timeout: 20000,
+    });
+    await expect(page.getByRole('navigation')).toHaveCount(0);
+    await expect(button('Scan for adapters')).toHaveCount(0);
+    await expect(button('Send 01 00 once')).toHaveCount(0);
+    await expect(page.locator('#pid00')).toHaveCount(0);
+    // Use a harmless, offline-only app command to verify that the normal
+    // bridge is absent. Never enumerate adapters or try a hardware operation.
+    const blocked = await page.evaluate(async () => {
+      try {
+        await window.__TAURI_INTERNALS__.invoke('get_session_plan', { mode: 'read' });
+        return false;
+      } catch (e) {
+        return /not found/i.test(String(e));
+      }
+    });
+    assert.equal(blocked, true);
+    const panel = page.locator('#snapshot');
+    if (corruptSnapshot || reviewOnly === 'snapshot-extra') {
+      await expect(panel.getByRole('alert')).toContainText(corruptSnapshot ? 'checksum' : '4 KiB');
+      await expect(panel.locator('.snap-result')).toHaveCount(0);
+    } else {
+      await expect(panel).toContainText('Synthetic snapshot · no vehicle');
+      const partial = reviewOnly === 'snapshot-prefix';
+      await expect(panel).toContainText(
+        partial ? 'Partial · 3 of 17 pairs' : 'Complete · 17 of 17 pairs',
+      );
+      await expect(panel.locator('[data-recorded=true]')).toHaveCount(partial ? 3 : 17);
+      await expect(panel).toContainText(
+        partial ? 'Readiness unavailable' : '7 of 8 supported monitors complete',
+      );
+      await expect(panel.locator('[data-pid="0C"]')).toContainText('0 rpm');
+      await picture(reviewOnly + '-review-only');
+      await button('Show all pairs').click();
+      const rows = content.trimEnd().split('\n').slice(1);
+      for (const line of rows) {
+        const [, pid, tx, rx, end, start, gap] = line.split('\t');
+        const pair = await panel.locator('[data-pid="' + pid + '"] .snap-pair').innerText();
+        for (const v of [tx, rx, end + 'µs', start + 'µs', +start - +end + 'µs', gap + 'µs'])
+          assert(pair.replaceAll(' ', '').includes(v));
+      }
+      await button('Private snapshot JSON').click();
+      const json = join(
+        downloads,
+        'wraith-synthetic-' + (partial ? 'partial' : 'full') + '-snapshot-private.json',
+      );
+      await expect
+        .poll(async () => await readFile(json, 'utf8').catch(() => ''), { timeout: 10000 })
+        .toContain('hardwareVerified');
+      const report = JSON.parse(await readFile(json, 'utf8'));
+      assert.equal(report.hardwareVerified, false);
+      assert.equal(report.readings.length, rows.length);
+      assert.equal(report.origin, 'synthetic');
+    }
+    assert.equal(await readFile(samplePath, 'utf8'), content);
+    assert.deepEqual(failures, []);
+    console.log('PASS isolated snapshot launch · ' + reviewOnly + ' · main IPC absent');
+    return;
+  }
+  if (reviewOnly) {
+    await expect(page.getByRole('heading', { name: 'PID 00 result' })).toBeVisible({
+      timeout: 20000,
+    });
+    await expect(page.getByRole('navigation')).toHaveCount(0);
+    await expect(button('Scan for adapters')).toHaveCount(0);
+    await expect(button('Send 01 00 once')).toHaveCount(0);
+    if (reviewOnly === 'valid') {
+      const view = page.getByLabel('PID 00 outcome', { exact: true });
+      for (const text of [
+        'Matching captured PID 00 reply',
+        'unverified origin',
+        '281 µs',
+        'Source 0x10',
+        '08 10 80 00',
+        '05 0C 11',
+        'CRC BB',
+      ])
+        await expect(view).toContainText(text);
+      const raw = await page.getByLabel('Raw PID 00 outcome').textContent();
+      assert.equal(raw.replaceAll('\r', ''), testResult.replaceAll('\r', ''));
+      await picture('pid00-review-only');
+    } else if (reviewOnly === 'desk') {
+      const view = page.getByLabel('PID 00 outcome', { exact: true });
+      for (const text of [
+        'Isolated FIXTURE v1',
+        'Electrical echo only',
+        '-7',
+        '25 / 25',
+        '50 / 50',
+        '4749 µs',
+        '8 µs',
+        'no later transitions',
+      ])
+        await expect(view).toContainText(text);
+      assert.equal(
+        await view.getByLabel('Raw PID 00 outcome').textContent(),
+        await readFile(launchFile, 'utf8'),
+      );
+      await expect(view.locator('.pid00-source')).toHaveCount(0);
+      await upload('Matching digital trace', launchFile.replace(/\.txt$/, '.log'));
+      const chart = view.getByLabel('Digital edge comparison');
+      for (const t of [
+        '77 samples',
+        'Local request decoded · no later edges',
+        '4749.738 µs',
+        'Digital levels only · unverified origin',
+      ])
+        await expect(chart).toContainText(t);
+      await expect(chart.getByText('68 6A F1 01 00 17', { exact: true })).toHaveCount(2);
+      await expect(chart.getByRole('img', { name: /Recorded digital levels/ })).toBeVisible();
+      await chart.screenshot({ path: join(dir, 'pid00-digital.png') });
+      await chart.getByRole('button', { name: 'Interval', exact: true }).click();
+      await chart.getByRole('button', { name: 'Next interval' }).click();
+      await expect(chart).toContainText('Byte 1 · bit 7 = 0');
+      await expect(view.locator('.pid00-source')).toHaveCount(0);
+    } else {
+      await expect(page.getByRole('alert')).toContainText('512 bytes');
+      await expect(page.getByLabel('PID 00 outcome', { exact: true })).toHaveCount(0);
+    }
+    assert.deepEqual(failures, []);
+    console.log('PASS isolated PID 00 launch · ' + reviewOnly + ' input, no adapter controls');
+    return;
+  }
   await expect(nav('Vehicle')).toBeVisible({ timeout: 20000 });
   await picture('calibrate');
   await nav('Vehicle').click();
   await expect(button('Scan for adapters')).toBeVisible();
   await expect(button('Check adapter')).toBeDisabled();
   await picture('vehicle');
+  const oneResult = page.locator('summary').filter({ hasText: 'One request · 01 00' });
+  await oneResult.click();
+  await button('Show one result').click();
+  const outcome = page.getByLabel('PID 00 outcome', { exact: true });
+  await expect(outcome).toContainText('Synthetic example');
+  await expect(outcome).toContainText('Support mask 08 10 80 00');
+  await button('Dismiss result').click();
+  await oneResult.click();
+  const snapshot = page.locator('#snapshot');
+  await snapshot.locator('summary').click();
+  await upload('Snapshot TSV file', samplePath);
+  await expect(snapshot).toContainText('Complete · 17 of 17 pairs');
+  await expect(snapshot).toContainText('Synthetic snapshot · no vehicle');
+  await expect(snapshot).toContainText('7 of 8 supported monitors complete');
+  await expect(button('Check adapter')).toBeDisabled();
+  await button('Clear snapshot').click();
+  await snapshot.locator('summary').click();
+  const codesPanel = page.locator('#codes');
+  await codesPanel.locator('summary').click();
+  await upload('Mode 03 TSV file', codesFile);
+  await expect(codesPanel).toContainText('C0002 · B255A · P0026');
+  await expect(codesPanel).toContainText('One Mode 03 fragment');
+  await expect(button('Check adapter')).toBeDisabled();
+  await button('Clear code view').click();
+  await codesPanel.locator('summary').click();
+  const preview = page.locator('summary').filter({ hasText: 'Recent ELM traffic' });
+  await preview.click();
+  await expect(page.getByText('No ELM recording in memory.')).toBeVisible();
+  await preview.click();
+  const link = page.locator('summary').filter({ hasText: 'Review WRAITH-Link capture' });
+  await link.click();
+  const passive = page.getByLabel('Passive listener logs');
+  await passive.getByRole('button', { name: 'Inspect example' }).click();
+  await expect(passive.locator('.vpw-discovery')).toContainText('source 0x10, source 0x18');
+  await expect(
+    passive.getByRole('region', { name: 'VPW frame review' }).locator('tbody tr'),
+  ).toHaveCount(11);
+  await passive.getByLabel('Frame source').selectOption('18');
+  await passive.getByLabel('Search frames').fill('410c');
+  await expect(passive.locator('tbody')).toContainText('1000 rpm');
+  await passive.locator('.vpw-discovery').scrollIntoViewIfNeeded();
+  await picture('vpw-observations');
+  await button('Dismiss capture').click();
+  await link.click();
+  const serial = page.locator('summary').filter({ hasText: 'ELM serial transcript or RX log' });
+  await serial.click();
+  await button('Review recent operations').click();
+  await expect(page.getByText('No ELM history in memory.')).toBeVisible();
+  await button('Load last ELM operation').click();
+  await expect(page.getByText(/No current ELM snapshot/)).toBeVisible();
+  await button('Review serial example').click();
+  const review = page.getByLabel('ELM transcript review');
+  await expect(review.getByLabel('Transaction evidence')).toContainText('Matching VPW data');
+  await expect(review.locator('.vpw-discovery')).toContainText('source 0x10');
+  await button('Dismiss transcript').click();
+  // Optional detached captures stay local. Do not include these in the package or screenshots.
+  if (process.env.WRAITH_DETACHED_RX) {
+    await page.getByLabel('ELM transcript file').setInputFiles(process.env.WRAITH_DETACHED_RX);
+    const rx = review.getByLabel('WRAITH-Link receiver stream');
+    await expect(rx).toContainText('0 serial bytes before stop');
+    await expect(rx).toContainText('Receiver acknowledged stop.');
+    await button('Dismiss transcript').click();
+  }
+  await serial.click();
+  await expect(button('Check adapter')).toBeDisabled();
   const idPanel = page.getByRole('region', { name: 'Calibration ID rehearsal' });
   await button('Try ID check').click();
   const ids = JSON.parse(runCli('obd.replay_ids', { scenario: 'vpw-id' })).result;
@@ -554,7 +841,26 @@ async function main() {
 
 try {
   await main();
-  console.log('Desktop smoke test passed · no physical adapters accessed');
+  if (!reviewOnly) {
+    for (const mode of [
+      'valid',
+      'invalid',
+      'snapshot',
+      'snapshot-prefix',
+      'snapshot-bad',
+      'snapshot-extra',
+      'codes',
+      'codes-bad',
+      ...(process.env.WRAITH_DESK_FIXTURE ? ['desk'] : []),
+    ])
+      execFileSync(process.execPath, [fileURLToPath(import.meta.url)], {
+        stdio: 'inherit',
+        windowsHide: true,
+        timeout: 60000,
+        env: { ...process.env, WRAITH_TEST_REVIEW_ONLY: mode },
+      });
+    console.log('Desktop smoke test passed · no physical adapters accessed');
+  }
 } catch (error) {
   if (page) {
     await picture('failed').catch(() => {});

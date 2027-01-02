@@ -1,0 +1,308 @@
+.vpw,
+.link-review,
+.vpw-identity {
+  min-width: 0;
+  max-width: 100%;
+}
+.vpw,
+.vpw-identity {
+  margin-top: 16px;
+  font-size: 13px;
+  user-select: text;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.vpw-identity,
+.vpw-page,
+.vpw-counts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vpw-identity {
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px solid var(--seam-2);
+}
+.vpw-identity strong {
+  color: var(--plasma-2);
+}
+.vpw-page {
+  margin: 12px 0 7px;
+  font-variant-numeric: tabular-nums;
+}
+.vpw-page > span:first-child {
+  margin-right: auto;
+}
+.vpw-counts button {
+  display: flex;
+  flex: 1 1 110px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  gap: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--seam-2);
+  background: var(--hull-2);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.vpw-counts button:hover,
+.vpw-counts button[aria-pressed='true'] {
+  border-color: var(--plasma-2);
+  background: var(--hull-4);
+  color: var(--text);
+}
+.vpw-counts button strong {
+  font-size: 16px;
+}
+.vpw [data-kind='reply'] :is(strong, b) {
+  color: var(--ok);
+}
+.vpw [data-kind='request'] :is(strong, b) {
+  color: var(--core);
+}
+.vpw [data-kind='negative'] :is(strong, b),
+.vpw [data-kind='damaged'] :is(strong, b) {
+  color: var(--warn);
+}
+.vpw-discovery {
+  margin: 10px 0;
+}
+.vpw-last {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(164px, 100%), 1fr));
+  gap: 6px;
+  max-height: 248px;
+  overflow: auto;
+}
+.vpw-last div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--hull-0);
+  padding: 11px;
+  border-radius: 6px;
+}
+.vpw-last b {
+  margin-top: auto;
+  color: var(--core);
+  font-variant-numeric: tabular-nums;
+  font-size: 19px;
+}
+.vpw small {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.vpw-stream {
+  max-height: 462px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--seam-2);
+  background: var(--hull-0);
+  scrollbar-gutter: stable;
+}
+.vpw-stream table {
+  width: 100%;
+  min-width: 630px;
+  font-size: 12px;
+  border-spacing: 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+.vpw-stream tr:nth-child(2n) {
+  background: var(--hull-1);
+}
+.vpw-stream tr:hover {
+  background: var(--hull-3);
+}
+.vpw-stream td,
+.vpw-stream th {
+  padding: 8px 10px;
+  vertical-align: middle;
+}
+.vpw-stream th {
+  position: sticky;
+  top: 0;
+  color: var(--text);
+  background: var(--hull-3);
+}
+.vpw-stream td:first-child {
+  white-space: nowrap;
+}
+.vpw-stream td:nth-child(4) {
+  width: 33%;
+  color: var(--text);
+}
+.vpw-stream td:last-child {
+  width: 36%;
+}
+.vpw-stream small {
+  display: block;
+}
+.vpw-stream p {
+  padding: 14px;
+}
+.vpw .diag-row {
+  align-items: flex-end;
+}
+.vpw .diag-row:last-child {
+  align-items: center;
+}
+.vpw .diag-row .fine-print {
+  flex: 1 1 260px;
+}
+.link-review .diag-panel > .diag-row:has(select) {
+  align-items: flex-end;
+}
+.link-review .diag-row label.grow {
+  flex-basis: 210px;
+}
+.link-review .diag-field.grow:has(select) {
+  max-width: 350px;
+}
+.link-review .saved-channels {
+  max-height: 200px;
+  overflow: auto;
+}
+.pulse-graph {
+  overflow-x: auto;
+}
+.pulse-graph svg {
+  display: block;
+  width: 100%;
+  min-width: 440px;
+  cursor: crosshair;
+}
+.pulse-axis {
+  font: 12px var(--mono, monospace);
+  fill: var(--text-2);
+}
+.pulse-scrub {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.pulse-scrub input {
+  width: 100%;
+  accent-color: var(--core);
+}
+.pulse-review {
+  font-size: 13px;
+}
+.lab-table td.lab-changed {
+  color: var(--core);
+  font-weight: 600;
+}
+.lab-table td:nth-child(2),
+.lab-table td:nth-child(3),
+.lab-table td:nth-child(4) {
+  width: 28%;
+}
+.lab-journal {
+  font-size: 13px;
+  line-height: 1.55;
+  padding-left: 22px;
+  color: var(--text-2);
+}
+.lab-journal li:last-child {
+  color: var(--text);
+}
+.visit-notes {
+  margin-top: 14px;
+}
+.visit-notes summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.visit-notes .diag-row {
+  align-items: flex-end;
+}
+.visit-list {
+  max-height: 192px;
+  overflow: auto;
+  line-height: 1.8;
+  padding-left: 22px;
+  color: var(--text-2);
+  user-select: text;
+}
+.visit-list time {
+  font-variant-numeric: tabular-nums;
+  margin-right: 8px;
+  color: var(--core);
+}
+.visit-list strong {
+  color: var(--text);
+}
+.rx-result {
+  min-width: 0;
+  user-select: text;
+}
+.rx-result p {
+  margin: 10px 0;
+}
+.rx-stream {
+  overflow-wrap: anywhere;
+  max-height: 290px;
+}
+.rx-stream p {
+  padding: 7px 10px;
+  margin: 0;
+  line-height: 1.45;
+  font-size: 12px;
+}
+.rx-stream p:nth-child(2n) {
+  background: var(--hull-1);
+}
+.rx-stream strong {
+  color: var(--core);
+}
+.rx-choose {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.rx-choose input {
+  accent-color: var(--core);
+}
+.panel > .rx-result {
+  padding: 0 16px 16px;
+}
+.byte-table {
+  max-height: 288px;
+}
+.byte-table table {
+  min-width: 485px;
+}
+.byte-table td:nth-child(4),
+.byte-table td:last-child {
+  width: auto;
+}
+.byte-table code {
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+}
+.byte-table b,
+.byte-table button[aria-pressed='true'] {
+  color: var(--core);
+}
+.byte-table button[aria-pressed='true'] {
+  border-color: var(--plasma-2);
+}
+.vpw .pulse-graph svg {
+  cursor: default;
+}
+.diag-field textarea.vpw-paste {
+  min-height: 6rem;
+  resize: vertical;
+  white-space: pre;
+  font:
+    0.8rem/1.6 Consolas,
+    monospace;
+  width: 100%;
+}

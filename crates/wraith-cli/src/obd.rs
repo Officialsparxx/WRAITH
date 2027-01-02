@@ -42,6 +42,34 @@ struct ProbeArgs {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VpwCheckArgs {
+    expected_adapter_identity: String,
+    #[serde(deserialize_with = "named_object")]
+    connection: ConnectionConfig,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LinkMonitorArgs {
+    #[serde(deserialize_with = "named_object")]
+    connection: ConnectionConfig,
+    expected_adapter_identity: String,
+    seconds: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DetailArgs {
+    #[serde(deserialize_with = "named_object")]
+    connection: ConnectionConfig,
+    #[serde(deserialize_with = "named_object")]
+    expected_discovery: ConnectionInfo,
+    #[serde(deserialize_with = "named_object")]
+    request: wraith_obd::elm::detail::Request,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StatusDemoArgs {
     scenario: wraith_obd::replay::StatusDemo,
@@ -219,6 +247,50 @@ pub(super) fn dispatch(
                 .map_err(|e| ApiError::new("invalid_log", e.to_string()))?;
             output(report)
         }
+        "obd.link_monitor" => {
+            use wraith_obd::elm::monitor;
+            let input: LinkMonitorArgs = args(input)?;
+            let banner = &input.expected_adapter_identity;
+            monitor::validate(&input.connection, banner, input.seconds).map_err(obd_error)?;
+            let transport = open(&input.connection, cancel)?;
+            output(
+                monitor::receive(
+                    transport,
+                    input.connection,
+                    banner,
+                    input.seconds,
+                    cancel,
+                    |_| true,
+                )
+                .map_err(obd_error)?,
+            )
+        }
+        "obd.vpw_detail" => {
+            use wraith_obd::elm::detail;
+            let input: DetailArgs = args(input)?;
+            detail::validate(&input.connection, &input.expected_discovery, input.request)
+                .map_err(obd_error)?;
+            let session = connect(
+                input.connection,
+                Expected::Discovery(&input.expected_discovery),
+                cancel,
+            )?;
+            output(
+                session
+                    .vpw_detail(input.request, cancel)
+                    .map_err(obd_error)?,
+            )
+        }
+        "obd.vpw_check" => {
+            let input: VpwCheckArgs = args(input)?;
+            let banner = &input.expected_adapter_identity;
+            wraith_obd::elm::validate_vpw_check(&input.connection, banner).map_err(obd_error)?;
+            let transport = open(&input.connection, cancel)?;
+            output(
+                ElmSession::vpw_check(transport, input.connection, banner, cancel)
+                    .map_err(obd_error)?,
+            )
+        }
         "obd.probe" => {
             let input: ProbeArgs = args(input)?;
             let guard = input
@@ -307,6 +379,56 @@ fn collect(input: LogArgs, cancel: &AtomicBool) -> Result<Value, ApiError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn receiver_and_data_actions_reject_wrong_profiles_before_enumeration() {
+        let call = |command: &str, args: serde_json::Value| {
+            crate::handle_request(
+                &serde_json::to_vec(
+                    &serde_json::json!({"protocolVersion":1,"command":command,"args":args}),
+                )
+                .unwrap(),
+            )
+            .error
+            .unwrap()
+            .code
+        };
+        let mock = serde_json::json!({"port":"MOCK","expectedPortFingerprint":"1".repeat(64)});
+        for (banner, seconds) in [
+            ("ELM327-compatible WRAITH-Link SIM", 30),
+            (wraith_obd::elm::monitor::RX, 0),
+            (wraith_obd::elm::monitor::RX, 61),
+        ] {
+            assert_eq!(
+                call(
+                    "obd.link_monitor",
+                    serde_json::json!({"connection":mock,"expectedAdapterIdentity":banner,"seconds":seconds})
+                ),
+                "invalid_connection_config"
+            );
+        }
+        assert_eq!(
+            call(
+                "obd.link_monitor",
+                serde_json::json!({"connection":mock,"seconds":30})
+            ),
+            "invalid_args"
+        );
+        assert_eq!(
+            call(
+                "obd.vpw_detail",
+                serde_json::json!({"connection":mock,"request":{"kind":"pending"}})
+            ),
+            "invalid_args"
+        );
+        assert_eq!(
+            call(
+                "obd.vpw_detail",
+                serde_json::json!({"connection":mock,"request":{"kind":"write","service":4}})
+            ),
+            "invalid_args"
+        );
+    }
+
     #[test]
     fn status_requires_known_discovery_and_never_opens_replay_as_hardware() {
         let run = |command: &str, args: serde_json::Value| {

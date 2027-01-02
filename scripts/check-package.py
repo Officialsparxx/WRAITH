@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 from zipfile import ZipFile
+from package_qbd import bundle as qbd_bundle, FILES as qbd_files
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,11 +42,36 @@ def check_files(folder):
             if key != "SHA256SUMS.txt":
                 hashes.append(f"{sha256(data).hexdigest()}  {key}\n")
     require(files["SHA256SUMS.txt"].read_bytes() == "".join(hashes).encode(), "File hashes differ")
+    require(files["NEXT-VISIT.md"].read_bytes() == files["docs/next-visit.md"].read_bytes(),
+            "Visit guide differs from the source")
+    field = files["WRAITH-Diagnostics.html"].read_bytes()
+    require(field == (ROOT / "artifacts/WRAITH-Diagnostics.html").read_bytes() and
+            b"connect-src 'none'" in field and b"__TAURI_INTERNALS__" not in field,
+            "Field viewer differs or has unexpected network or desktop access")
+    target = files["BUILD-TARGET.txt"].read_text("ascii").strip()
+    require(target in ("x86_64-pc-windows-gnu", "x86_64-pc-windows-msvc"), "Unknown toolchain")
+    require(target == (ROOT / "target/release/wraith-build-target.txt").read_text("ascii").strip(),
+            "Build target changed since packaging")
+    if target.endswith("-gnu"):
+        require(sha256(files["WebView2Loader.dll"].read_bytes()).hexdigest() ==
+                "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5",
+                "Wrong WebView2 loader")
+    else:
+        require("WebView2Loader.dll" not in files, "Unexpected dynamic loader")
     for name in ("wraith.exe", "wraith-desktop.exe"):
         require(files[name].read_bytes() == (ROOT / "target/release" / name).read_bytes(),
                 f"{name} differs from local release")
+    for name in ("Check-OBD.cmd", "Trace-QBD.cmd", "Identify-QBD.cmd", "Ready-QBD.cmd",
+                 "USB-Headers.cmd", "USB-Data.cmd", "USB-Rate.cmd", "scripts/trace-usb.ps1", "scripts/read-qbd-trace.ps1",
+                 "scripts/check-obd.ps1", "scripts/PortTrace.cs"):
+        require(files[name].read_bytes() == files["source/" + name].read_bytes(),
+                f"Portable {name} differs from the source snapshot")
+    members = {"source/" + path: files["source/" + path].read_bytes() for path in qbd_files.values()}
+    require(files["WRAITH-QBD.pyz"].read_bytes() == qbd_bundle(members),
+            "QBD USB probe differs from its source files")
     for key in ("START-HERE.md", "LICENSE", "THIRD-PARTY-NOTICES.txt", "docs/first-session.md",
-                "source/README.md", "source/Cargo.lock", "source/package-lock.json"):
+                "source/README.md", "source/Cargo.lock", "source/package-lock.json",
+                "source/scripts/check-obd.ps1", "source/scripts/test-obd.ps1"):
         require(files[key].stat().st_size > 0, f"Missing {key}")
     for key, file in files.items():
         if key.startswith("source/"):
@@ -69,6 +95,18 @@ def check_examples(folder):
         require(reply["ok"] is True, f"Command failed: {command}")
         return reply["result"]
 
+    snapshots = json.loads((ROOT / "src/diagnostics/synthetic-snapshots.json").read_bytes())
+    for key, n in (("all", 17), ("short", 3), ("status", 17)):
+        data = (folder / "examples" / f"synthetic-{key}.snapshot.tsv").read_bytes()
+        require(data == snapshots[key].encode("ascii") and b"\r" not in data and
+                data.endswith(b"\n") and data.count(b"\n") == n + 1,
+                f"Synthetic snapshot file changed: {key}")
+    fragments = json.loads((ROOT / "src/diagnostics/synthetic-codes.json").read_bytes())
+    for key in ("empty", "one", "two", "three"):
+        data = (folder / "examples" / f"synthetic-{key}.codes.tsv").read_bytes()
+        require(data == fragments[key].encode("ascii") and b"\r" not in data and
+                data.endswith(b"\n") and data.count(b"\n") == 2,
+                f"Synthetic code file changed: {key}")
     replay = json.loads(read("replay.request.json"))
     require(replay == dict(protocolVersion=1, command="obd.replay", args={"scenario": "vpw-key-on"}),
             "Unexpected offline request")

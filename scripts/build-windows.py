@@ -6,7 +6,7 @@ import subprocess
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
-TARGET = "x86_64-pc-windows-msvc"
+TARGET = "x86_64-pc-windows-gnu" if os.environ.get("WRAITH_GNU_BUILD") == "1" else "x86_64-pc-windows-msvc"
 
 
 def main():
@@ -47,6 +47,7 @@ def main():
                 for encoding in ("utf-8", "utf-16-le"):
                     if prefix.lower().encode(encoding) in data:
                         raise SystemExit(f"{name} contains a local profile or workspace path.")
+    Path("target/release/wraith-build-target.txt").write_text(TARGET + "\n", encoding="ascii")
 
 
 if __name__ == "__main__":

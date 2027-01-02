@@ -1,4 +1,4 @@
-//! A deliberately small generic Mode 01 PID catalogue and strict decoders.
+//! Generic Mode 01 PID catalogue and strict decoders.
 //!
 //! Scaling references (facts/formulas, no external definition file bundled):
 //! <https://www.obdsol.com/knowledgebase/obd-software-development/reading-real-time-data/>
@@ -26,72 +26,98 @@ pub struct Reading {
     pub value: f64,
 }
 
-const DEFINITIONS: &[(u8, &str, &str, usize)] = &[
-    (0x00, "Supported PIDs 01–20", "bitmap", 4),
-    (0x04, "Calculated engine load", "%", 1),
-    (0x05, "Coolant temperature", "°C", 1),
-    (0x06, "Short-term fuel trim, bank 1", "%", 1),
-    (0x07, "Long-term fuel trim, bank 1", "%", 1),
-    (0x0B, "Manifold absolute pressure", "kPa", 1),
-    (0x0C, "Engine speed", "rpm", 2),
-    (0x0D, "Vehicle speed", "km/h", 1),
-    (0x0E, "Ignition timing advance", "° before TDC", 1),
-    (0x0F, "Intake-air temperature", "°C", 1),
-    (0x10, "Mass airflow", "g/s", 2),
-    (0x11, "Throttle position", "%", 1),
-    (0x20, "Supported PIDs 21–40", "bitmap", 4),
-    (0x40, "Supported PIDs 41–60", "bitmap", 4),
-    (0x42, "Control module voltage", "V", 2),
-];
+// Shared with the file-only VPW viewer. This table is compiled into the
+// application. Imported evidence can never add a new command or formula.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Raw {
+    U8,
+    U16,
+    I16,
+    U8Pair,
+    U16Pair,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scalar {
+    pid: u8,
+    name: String,
+    unit: String,
+    raw: Raw,
+    mul: u16,
+    div: u16,
+    offset: i16,
+}
+
+impl Scalar {
+    fn width(&self) -> usize {
+        match self.raw {
+            Raw::U8 => 1,
+            Raw::U16 | Raw::I16 | Raw::U8Pair => 2,
+            Raw::U16Pair => 4,
+        }
+    }
+}
+
+static SCALARS: std::sync::LazyLock<Vec<Scalar>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("mode01.json")).expect("built-in Mode 01 definitions")
+});
+
+fn scalar(pid: u8) -> Result<&'static Scalar, ParseError> {
+    SCALARS
+        .iter()
+        .find(|d| d.pid == pid)
+        .ok_or(ParseError::UnsupportedPid(pid))
+}
 
 /// Supported software decoders, not evidence that any particular ECU supports
 /// these PIDs. Use that ECU's bitmaps before sending a measurement request.
 pub fn catalog() -> Vec<PidDefinition> {
-    DEFINITIONS
+    let mut result: Vec<_> = SCALARS
         .iter()
-        .map(|&(pid, name, unit, data_bytes)| PidDefinition {
-            pid,
-            name: name.into(),
-            unit: unit.into(),
-            data_bytes,
+        .map(|s| PidDefinition {
+            pid: s.pid,
+            name: s.name.clone(),
+            unit: s.unit.clone(),
+            data_bytes: s.width(),
         })
-        .collect()
+        .collect();
+    for pid in [0, 0x20, 0x40] {
+        result.push(PidDefinition {
+            pid,
+            name: format!("Supported PIDs {:02X}–{:02X}", pid + 1, pid + 32),
+            unit: "bitmap".into(),
+            data_bytes: 4,
+        });
+    }
+    result.sort_unstable_by_key(|entry| entry.pid);
+    result
 }
 
-/// Validate a PID before a transport sends it; counts exclude `41 PID`.
+/// Validate a PID before a transport sends it. Counts exclude the service and PID.
 pub fn data_bytes(pid: u8) -> Result<usize, ParseError> {
-    DEFINITIONS
-        .iter()
-        .find(|definition| definition.0 == pid)
-        .map(|definition| definition.3)
-        .ok_or(ParseError::UnsupportedPid(pid))
+    if matches!(pid, 0 | 0x20 | 0x40) {
+        return Ok(4);
+    }
+    Ok(scalar(pid)?.width())
 }
 
-/// Decode a scalar measurement from the complete application payload, including
-/// its service and PID. A malformed, missing, or unsupported reading is an error.
+/// Paired oxygen PIDs graph the first quantity. Always require both fields
+/// and retain the full response in the observation's raw payload.
 pub fn decode(pid: u8, payload: &[u8]) -> Result<Reading, ParseError> {
     validate_payload(pid, payload)?;
-    let a = f64::from(payload[2]);
-    let pair = || f64::from(u16::from_be_bytes([payload[2], payload[3]]));
-    let value = match pid {
-        0x04 | 0x11 => a * 100.0 / 255.0,
-        0x05 | 0x0F => a - 40.0,
-        0x06 | 0x07 => (a - 128.0) * 100.0 / 128.0,
-        0x0B | 0x0D => a,
-        0x0C => pair() / 4.0,
-        0x0E => a / 2.0 - 64.0,
-        0x10 => pair() / 100.0,
-        0x42 => pair() / 1000.0,
-        _ => return Err(ParseError::UnsupportedPid(pid)),
+    let s = scalar(pid)?;
+    let raw = match s.raw {
+        Raw::U8 | Raw::U8Pair => f64::from(payload[2]),
+        Raw::U16 | Raw::U16Pair => f64::from(u16::from_be_bytes([payload[2], payload[3]])),
+        Raw::I16 => f64::from(i16::from_be_bytes([payload[2], payload[3]])),
     };
-    let definition = DEFINITIONS
-        .iter()
-        .find(|definition| definition.0 == pid)
-        .ok_or(ParseError::UnsupportedPid(pid))?;
+    let value = raw * f64::from(s.mul) / f64::from(s.div) + f64::from(s.offset);
     Ok(Reading {
         pid,
-        name: definition.1.into(),
-        unit: definition.2.into(),
+        name: s.name.clone(),
+        unit: s.unit.clone(),
         value,
     })
 }
@@ -143,6 +169,23 @@ mod tests {
         assert_value(0x11, &[255], 100.0);
         assert_value(0x42, &[0x36, 0xB0], 14.0);
         assert_value(0x42, &[255, 255], 65.535);
+        assert_value(0x08, &[64], -50.0);
+        assert_value(0x0A, &[80], 240.0);
+        assert_value(0x14, &[190, 255], 0.95);
+        assert_value(0x1F, &[0x0E, 0x10], 3600.0);
+        assert_value(0x22, &[0x03, 0xE8], 79.0);
+        assert_value(0x24, &[0x80, 0, 255, 255], 1.0);
+        assert_value(0x2D, &[128], 0.0);
+        assert_value(0x32, &[0xFF, 0xFF], -0.25);
+        assert_value(0x32, &[0x80, 0x00], -8192.0);
+        assert_value(0x3C, &[0x01, 0x90], 0.0);
+        assert_value(0x43, &[1, 254], 200.0);
+        assert_value(0x44, &[128, 0], 1.0);
+        assert_value(0x5C, &[120], 80.0);
+        assert_value(0x5D, &[0x69, 0], 0.0);
+        assert_value(0x5E, &[0, 20], 1.0);
+        assert!(decode(0x14, &[0x41, 0x14, 0xFF]).is_err());
+        assert!(decode(0x34, &[0x41, 0x34, 0x80, 0]).is_err());
     }
 
     #[test]
@@ -198,6 +241,15 @@ mod tests {
     #[test]
     fn every_catalogue_entry_has_exact_lengths_and_unique_ids() {
         let entries = catalog();
+        assert_eq!(SCALARS.len(), 75);
+        for s in SCALARS.iter() {
+            assert!((4..=0x5F).contains(&s.pid) && s.pid != 0x20 && s.pid != 0x40);
+            assert!(s.div > 0 && s.mul > 0);
+            assert!(!s.unit.contains([',', '\r', '\n']));
+            let mut payload = vec![0x41, s.pid];
+            payload.resize(2 + s.width(), 0xFF);
+            assert!(decode(s.pid, &payload).unwrap().value.is_finite());
+        }
         let ids: std::collections::HashSet<_> = entries.iter().map(|entry| entry.pid).collect();
         assert_eq!(entries.len(), ids.len());
         for definition in entries {

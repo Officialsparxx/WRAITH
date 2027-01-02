@@ -1,5 +1,6 @@
 //! One exclusive, cancellable diagnostic operation per desktop process.
 use crate::error::NativeError;
+use crate::obd_trace::{Brief, Preview, Store, Transcript};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -13,17 +14,21 @@ use wraith_obd::{
 };
 
 #[derive(Default)]
-pub struct ObdState(Arc<Mutex<Option<Arc<AtomicBool>>>>);
+pub struct ObdState {
+    active: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    trace: Store,
+}
 
 struct Operation {
     owner: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     cancel: Arc<AtomicBool>,
+    trace: Store,
 }
 
 impl ObdState {
     fn claim(&self) -> Result<Operation, NativeError> {
         let mut active = self
-            .0
+            .active
             .lock()
             .map_err(|_| NativeError::internal("Diagnostic worker lock failed"))?;
         if active.is_some() {
@@ -35,13 +40,14 @@ impl ObdState {
         let cancel = Arc::new(AtomicBool::new(false));
         *active = Some(Arc::clone(&cancel));
         Ok(Operation {
-            owner: Arc::clone(&self.0),
+            owner: Arc::clone(&self.active),
+            trace: self.trace.clone(),
             cancel,
         })
     }
 
     pub fn cancel(&self) -> bool {
-        if let Ok(active) = self.0.lock() {
+        if let Ok(active) = self.active.lock() {
             if let Some(cancel) = active.as_ref() {
                 cancel.store(true, Ordering::Release);
                 return true;
@@ -49,6 +55,41 @@ impl ObdState {
         }
         false
     }
+}
+
+#[tauri::command]
+pub fn obd_last_trace(
+    state: State<'_, ObdState>,
+    id: Option<u64>,
+) -> Result<Option<Transcript>, NativeError> {
+    // Copy only between operations. Never block a running serial read with a large snapshot.
+    let _operation = state.claim()?;
+    Ok(state.trace.snapshot(id))
+}
+
+#[tauri::command]
+pub fn obd_trace_preview(state: State<'_, ObdState>) -> Option<Preview> {
+    // Never claim, start, cancel or communicate with a serial operation.
+    // A concurrent update may skip a display refresh.
+    state.trace.preview()
+}
+
+#[tauri::command]
+pub fn obd_trace_list(state: State<'_, ObdState>) -> Result<Vec<Brief>, NativeError> {
+    let _operation = state.claim()?;
+    state
+        .trace
+        .list()
+        .ok_or_else(|| NativeError::internal("Private history unavailable"))
+}
+
+#[tauri::command]
+pub fn obd_trace_clear(state: State<'_, ObdState>) -> Result<(), NativeError> {
+    let _operation = state.claim()?;
+    if !state.trace.clear() {
+        return Err(NativeError::internal("Could not clear the private history"));
+    }
+    Ok(())
 }
 
 impl Drop for Operation {
@@ -62,20 +103,33 @@ impl Drop for Operation {
 fn connect(
     config: ConnectionConfig,
     expected: Expected<'_>,
-    cancel: &AtomicBool,
+    operation: &Operation,
 ) -> Result<ElmSession, NativeError> {
     expected.validate(&config)?;
-    let transport = open(&config, cancel)?;
+    let transport = open(&config, operation)?;
     Ok(ElmSession::connect_checked(
-        transport, config, expected, cancel,
+        transport,
+        config,
+        expected,
+        &operation.cancel,
     )?)
 }
 
 fn open(
     config: &ConnectionConfig,
-    cancel: &AtomicBool,
+    operation: &Operation,
 ) -> Result<Box<dyn transport::Transport>, NativeError> {
-    if cancel.load(Ordering::Acquire) {
+    operation.trace.reset();
+    Ok(operation
+        .trace
+        .observe(open_port(config, operation)?, config))
+}
+
+fn open_port(
+    config: &ConnectionConfig,
+    operation: &Operation,
+) -> Result<Box<dyn transport::Transport>, NativeError> {
+    if operation.cancel.load(Ordering::Acquire) {
         return Err(NativeError::new(
             "cancelled",
             "Cancelled before opening the adapter",
@@ -98,11 +152,38 @@ pub async fn obd_adapter(
     connection.validate()?;
     let operation = state.claim()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let transport = open(&connection, &operation.cancel)?;
+        let transport = open(&connection, &operation)?;
         Ok(ElmSession::check_adapter(
             transport,
             connection,
             &operation.cancel,
+        )?)
+    })
+    .await
+    .map_err(NativeError::internal)?
+}
+
+#[tauri::command]
+pub async fn obd_link_monitor(
+    connection: ConnectionConfig,
+    expected_adapter_identity: String,
+    seconds: u16,
+    events: Channel<wraith_obd::elm::monitor::Chunk>,
+    state: State<'_, ObdState>,
+) -> Result<wraith_obd::elm::monitor::Capture, NativeError> {
+    use wraith_obd::elm::monitor;
+    monitor::validate(&connection, &expected_adapter_identity, seconds)?;
+    let operation = state.claim()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // RX has its own bounded stream capture, separate from transactional ELM evidence.
+        let transport = open_port(&connection, &operation)?;
+        Ok(monitor::receive(
+            transport,
+            connection,
+            &expected_adapter_identity,
+            seconds,
+            &operation.cancel,
+            |chunk| events.send(chunk).is_ok(),
         )?)
     })
     .await
@@ -184,6 +265,27 @@ pub async fn obd_review_status(
 }
 
 #[tauri::command]
+pub async fn obd_vpw_check(
+    connection: ConnectionConfig,
+    expected_adapter_identity: String,
+    state: State<'_, ObdState>,
+) -> Result<wraith_obd::elm::VpwCheck, NativeError> {
+    wraith_obd::elm::validate_vpw_check(&connection, &expected_adapter_identity)?;
+    let operation = state.claim()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let transport = open(&connection, &operation)?;
+        Ok(ElmSession::vpw_check(
+            transport,
+            connection,
+            &expected_adapter_identity,
+            &operation.cancel,
+        )?)
+    })
+    .await
+    .map_err(NativeError::internal)?
+}
+
+#[tauri::command]
 pub async fn obd_probe(
     connection: ConnectionConfig,
     expected_adapter_identity: String,
@@ -195,9 +297,31 @@ pub async fn obd_probe(
         let session = connect(
             connection,
             Expected::Adapter(&expected_adapter_identity),
-            &operation.cancel,
+            &operation,
         )?;
         Ok(session.info().clone())
+    })
+    .await
+    .map_err(NativeError::internal)?
+}
+
+#[tauri::command]
+pub async fn obd_vpw_detail(
+    connection: ConnectionConfig,
+    expected_discovery: ConnectionInfo,
+    request: wraith_obd::elm::detail::Request,
+    state: State<'_, ObdState>,
+) -> Result<wraith_obd::elm::detail::Report, NativeError> {
+    use wraith_obd::elm::detail;
+    detail::validate(&connection, &expected_discovery, request)?;
+    let operation = state.claim()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = connect(
+            connection,
+            Expected::Discovery(&expected_discovery),
+            &operation,
+        )?;
+        Ok(session.vpw_detail(request, &operation.cancel)?)
     })
     .await
     .map_err(NativeError::internal)?
@@ -217,7 +341,7 @@ pub async fn obd_status(
         let session = connect(
             connection,
             Expected::Discovery(&expected_discovery),
-            &operation.cancel,
+            &operation,
         )?;
         Ok(session.emission_status(&operation.cancel)?)
     })
@@ -257,7 +381,7 @@ pub async fn obd_calibration_ids(
         let session = connect(
             connection,
             Expected::Discovery(&expected_discovery),
-            &operation.cancel,
+            &operation,
         )?;
         Ok(session.calibration_ids(&operation.cancel)?)
     })
@@ -284,7 +408,7 @@ pub async fn obd_read(
         let mut session = connect(
             connection,
             Expected::Discovery(&expected_discovery),
-            &operation.cancel,
+            &operation,
         )?;
         Ok(logging::collect(&mut session, config, &operation.cancel)?)
     })
@@ -307,7 +431,7 @@ pub async fn obd_log(
         let mut session = connect(
             connection,
             Expected::Discovery(&expected_discovery),
-            &operation.cancel,
+            &operation,
         )?;
         Ok(logging::run(
             &mut session,
@@ -352,7 +476,9 @@ mod tests {
     #[test]
     fn missing_scan_fingerprint_is_rejected_before_port_access() {
         let config: ConnectionConfig = serde_json::from_str(r#"{"port":"never-opened"}"#).unwrap();
-        let error = open(&config, &AtomicBool::new(false)).err().unwrap();
+        let error = open(&config, &ObdState::default().claim().unwrap())
+            .err()
+            .unwrap();
         assert_eq!(error.code, "port_changed");
     }
 
@@ -366,9 +492,9 @@ mod tests {
             ecu_source: None,
             command_timeout_ms: 1500,
         };
-        let error = connect(config, Expected::Any, &AtomicBool::new(true))
-            .err()
-            .unwrap();
+        let operation = ObdState::default().claim().unwrap();
+        operation.cancel.store(true, Ordering::Release);
+        let error = connect(config, Expected::Any, &operation).err().unwrap();
         assert_eq!(error.code, "cancelled");
     }
 }

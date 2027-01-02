@@ -112,7 +112,7 @@ fn code(raw: u16) -> String {
 }
 
 #[derive(Default)]
-struct Codes {
+pub(crate) struct Codes {
     payloads: Vec<Vec<u8>>,
     reported: Vec<String>,
     seen: BTreeSet<u16>,
@@ -121,16 +121,27 @@ struct Codes {
 
 impl Codes {
     fn append(&mut self, payload: &[u8]) -> Result<(), ObdError> {
-        if let [0x7F, 0x03, reason] = payload {
+        self.append_codes(payload, 3)
+    }
+
+    pub(crate) fn append_pending(&mut self, payload: &[u8]) -> Result<(), ObdError> {
+        self.append_codes(payload, 7)
+    }
+
+    fn append_codes(&mut self, payload: &[u8], service: u8) -> Result<(), ObdError> {
+        if let [0x7F, request, reason] = payload {
+            if *request != service {
+                return Err(malformed("Negative response to a different service"));
+            }
             return Err(ParseError::NegativeResponse {
-                service: 3,
+                service,
                 code: *reason,
             }
             .into());
         }
-        if payload.first() != Some(&0x43) || payload.len() != 7 {
+        if payload.first() != Some(&(0x40 + service)) || payload.len() != 7 {
             return Err(malformed(
-                "Expected a VPW 43 response with three code slots",
+                "Expected a matching VPW response with three code slots",
             ));
         }
         if self.padded {
@@ -147,7 +158,7 @@ impl Codes {
             if raw == 0 {
                 self.padded = true;
             } else if self.padded || !self.seen.insert(raw) || self.reported.len() >= 127 {
-                return Err(malformed("Repeated, misplaced or excess confirmed code"));
+                return Err(malformed("Repeated, misplaced or excess diagnostic code"));
             } else {
                 self.reported.push(code(raw));
             }

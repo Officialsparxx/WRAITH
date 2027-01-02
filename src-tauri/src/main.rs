@@ -8,6 +8,8 @@ mod error;
 mod export;
 mod image;
 mod obd;
+mod obd_trace;
+mod pid00;
 
 /// Enumerates operating-system ports without opening them or sending bytes.
 /// A listed port is not evidence that its device supports OBD-II or flashing.
@@ -73,7 +75,18 @@ fn get_session_plan(mode: String) -> Result<session::SessionPlan, String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    let startup = pid00::Startup::read(std::env::args_os().skip(1));
+    let review_only = startup.0.is_some();
+    let builder = tauri::Builder::default().manage(startup);
+    if review_only {
+        builder
+            .invoke_handler(tauri::generate_handler![pid00::pid00_startup])
+            .run(context)
+            .expect("Unable to run WRAITH result viewer");
+        return;
+    }
+    builder
         .manage(obd::ObdState::default())
         .on_window_event(|window, event| {
             match event {
@@ -90,6 +103,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            pid00::pid00_startup,
             list_adapters,
             inspect_firmware,
             image::image_operation,
@@ -108,6 +122,13 @@ fn main() {
             obd::obd_review_status,
             obd::obd_review_discovery,
             obd::obd_probe,
+            obd::obd_vpw_check,
+            obd::obd_vpw_detail,
+            obd::obd_link_monitor,
+            obd::obd_last_trace,
+            obd::obd_trace_preview,
+            obd::obd_trace_list,
+            obd::obd_trace_clear,
             obd::obd_calibration_ids,
             obd::obd_status,
             obd::obd_replay_status,
@@ -120,6 +141,6 @@ fn main() {
             backup::backup_assemble,
             backup::firmware_read_plan
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Unable to run WRAITH desktop application");
 }

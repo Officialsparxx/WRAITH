@@ -1,0 +1,20 @@
+[
+  {"pid":1,"name":"Monitor status and MIL","width":4},
+  {"pid":2,"name":"Freeze-frame trouble code","width":2},
+  {"pid":3,"name":"Fuel system status","width":2},
+  {"pid":18,"name":"Commanded secondary air","width":1},
+  {"pid":19,"name":"Oxygen sensors present · two banks","width":1},
+  {"pid":28,"name":"OBD standard","width":1},
+  {"pid":29,"name":"Oxygen sensors present · four banks","width":1},
+  {"pid":30,"name":"Auxiliary input status","width":1},
+  {"pid":65,"name":"Monitor status this drive cycle","width":4},
+  {"pid":79,"name":"Maximum sensor values","width":4},
+  {"pid":80,"name":"Maximum airflow","width":4},
+  {"pid":81,"name":"Fuel type","width":1},
+  {"pid":84,"name":"EVAP vapor pressure · wide range","width":2},
+  {"pid":85,"name":"Short-term secondary trim · banks 1 and 3","width":2},
+  {"pid":86,"name":"Long-term secondary trim · banks 1 and 3","width":2},
+  {"pid":87,"name":"Short-term secondary trim · banks 2 and 4","width":2},
+  {"pid":88,"name":"Long-term secondary trim · banks 2 and 4","width":2},
+  {"pid":95,"name":"Emission standard","width":1}
+]

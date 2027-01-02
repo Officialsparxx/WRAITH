@@ -95,6 +95,7 @@ test('offline preview keeps scripted measurements, exports and map simulation se
   await page.goto('/');
   await nav(page, 'Vehicle').click();
   await expect(button(page, 'Scan for adapters')).toHaveCount(0);
+  await expect(page.getByText(/check-obd\.ps1/)).toHaveCount(0);
   await expect(page.getByText(/CmeRto USB/)).toBeVisible();
   await button(page, 'Run rehearsal').click();
   await expect(page.getByText('60 valid · 0 missing')).toBeVisible();

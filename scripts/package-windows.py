@@ -12,20 +12,27 @@ import subprocess
 import tempfile
 import tomllib
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from package_qbd import bundle as qbd_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "target/release"
-TARGET = "x86_64-pc-windows-msvc"
+GNU = "x86_64-pc-windows-gnu"
+TARGET = GNU if os.environ.get("WRAITH_GNU_BUILD") == "1" else "x86_64-pc-windows-msvc"
 SOURCE_FILES = (
     ".editorconfig", ".gitattributes", ".gitignore", ".prettierignore", ".prettierrc.json",
     ".github/workflows/ci.yml", "Cargo.lock", "Cargo.toml", "CONTRIBUTING.md",
-    "LICENSE", "README.md", "index.html", "package.json", "package-lock.json",
+    "LICENSE", "README.md", "Check-OBD.cmd", "Trace-QBD.cmd", "Identify-QBD.cmd", "Ready-QBD.cmd",
+    "USB-Headers.cmd", "USB-Data.cmd", "USB-Rate.cmd",
+    "index.html", "package.json", "package-lock.json",
     "playwright.config.ts", "tsconfig.json", "vite.config.ts",
-    "crates/*/Cargo.toml", "crates/*/src/*.rs", "crates/*/tests/*.rs",
-    "scripts/*.py", "scripts/*.mjs", "tests/e2e/*.ts",
+    "crates/*/Cargo.toml", "crates/*/src/*.rs", "crates/wraith-obd/src/elm/*.rs", "crates/*/tests/*.rs", "crates/wraith-obd/src/mode01.json", "crates/wraith-obd/src/vpw-fields.json",
+    "tests/link-capture.test.mjs",
+    "scripts/*.py", "scripts/*.mjs", "scripts/link-rx-peer.c", "scripts/check-obd.ps1", "scripts/PortTrace.cs", "scripts/test-obd.ps1",
+    "scripts/trace-usb.ps1", "scripts/read-qbd-trace.ps1",
+    "tests/e2e/*.ts",
     "src/**/*.ts", "src/**/*.tsx", "src/**/*.css", "src/session-plans.json",
     "src/diagnostics/catalog.json", "src/diagnostics/examples.json", "src/diagnostics/ids.json",
-    "src/diagnostics/read-plan.json", "src/diagnostics/status.json", "src/diagnostics/table.json",
+    "src/diagnostics/synthetic-codes.json", "src/diagnostics/synthetic-snapshots.json", "src/diagnostics/read-plan.json", "src/diagnostics/status.json", "src/diagnostics/table.json",
     "public/favicon.svg", "public/licenses/*.txt",
     "src-tauri/Cargo.toml", "src-tauri/build.rs", "src-tauri/tauri.conf.json",
     "src-tauri/src/*.rs", "src-tauri/icons/icon.ico", "src-tauri/icons/icon.png",
@@ -55,8 +62,11 @@ def sources():
             key = path.relative_to(ROOT).as_posix()
             data = path.read_bytes()
             out["source/" + key] = data
-            if key == "LICENSE" or key.startswith("docs/"):
+            if key in ("LICENSE", "Check-OBD.cmd", "Trace-QBD.cmd", "Identify-QBD.cmd", "Ready-QBD.cmd",
+                       "USB-Headers.cmd", "USB-Data.cmd", "USB-Rate.cmd", "scripts/trace-usb.ps1",
+                       "scripts/read-qbd-trace.ps1", "scripts/check-obd.ps1", "scripts/PortTrace.cs") or key.startswith("docs/"):
                 out[key] = data
+    out["WRAITH-QBD.pyz"] = qbd_bundle(out)
     return out
 
 
@@ -118,6 +128,11 @@ def notices(out):
     loader = dirs["webview2-com-sys"] / "x64/WebView2LoaderStatic.lib"
     if digest(loader.read_bytes()) != "89c6b872783b8f6c3cedbff618adb42082d455c615453ae10cfc753f1e8f25d8":
         raise ValueError("Recheck the WebView2 loader version and notices after upgrading.")
+    if TARGET == GNU:
+        dynamic = loader.with_name("WebView2Loader.dll").read_bytes()
+        if digest(dynamic) != "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5":
+            raise ValueError("Recheck the x64 WebView2 DLL and notices after upgrading.")
+        out["WebView2Loader.dll"] = dynamic
     add("Microsoft WebView2 loader x64 1.0.3800.47",
         "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47",
         sorted(Path("licenses").glob("WebView2Loader-*.txt")))
@@ -150,6 +165,13 @@ def examples(out):
     def save(key, value):
         out["examples/" + key] = value if isinstance(value, bytes) else pretty(value)
 
+    samples = json.loads(out["source/src/diagnostics/synthetic-snapshots.json"])
+    for key in ("all", "short", "status"):
+        save(f"synthetic-{key}.snapshot.tsv", samples[key].encode("ascii"))
+
+    fragments = json.loads(out["source/src/diagnostics/synthetic-codes.json"])
+    for key in ("empty", "one", "two", "three"):
+        save(f"synthetic-{key}.codes.tsv", fragments[key].encode("ascii"))
     project = run("project.create_demo", {})["project"]
     save("demo.wraith.json", project)
     proposal = run("map.patch", {
@@ -246,12 +268,17 @@ def assemble(name, out):
 
 def main():
     os.chdir(ROOT)
+    if (RELEASE / "wraith-build-target.txt").read_text("ascii").strip() != TARGET:
+        raise ValueError("Rebuild the desktop and CLI for the selected Windows toolchain.")
     out = sources()
+    out["BUILD-TARGET.txt"] = (TARGET + "\n").encode("ascii")
     for exe in ("wraith-desktop.exe", "wraith.exe"):
         out[exe] = (RELEASE / exe).read_bytes()
     notices(out)
     examples(out)
     out["START-HERE.md"] = out["docs/start-here.md"]
+    out["NEXT-VISIT.md"] = out["docs/next-visit.md"]
+    out["WRAITH-Diagnostics.html"] = (ROOT / "artifacts/WRAITH-Diagnostics.html").read_bytes()
     version = tomllib.loads(Path("Cargo.toml").read_text("utf-8"))["workspace"]["package"]["version"]
     name = f"WRAITH-{version}-windows-x64"
     for n in range(1, 1000):
